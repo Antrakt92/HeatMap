@@ -32,26 +32,33 @@ class PortabilityAuditTests(unittest.TestCase):
                 self.assertEqual(launch.main(), 7)
 
     def test_arm_display_save_preserves_x64_cooling_settings_without_starting_controls(self):
+        calibration = {f"System Fan #{i}": 1200 for i in range(1, 4)}
         config = dict(overlay._default_config(), case_fans_enabled=True,
                       case_fans_shared_enabled=True, case_fans_b850_enabled=True,
-                      gpu_fans_enabled=True)
+                      gpu_fans_enabled=True, case_fan_full_rpm=calibration)
+        expected = dict(config, x=123, case_fan_full_rpm=calibration.copy())
         app = overlay.OverlayApp.__new__(overlay.OverlayApp)
         with mock.patch.object(overlay, "windows_only_mode", return_value=True), \
                 mock.patch.object(overlay, "load_config_result", return_value=(config, None)), \
                 mock.patch.object(overlay, "require_hardware_access", side_effect=AssertionError), \
+                mock.patch.object(overlay, "_supported_case_fan_board", return_value=False) as board, \
+                mock.patch.object(overlay, "_retire_broken_shared_module", return_value=False) as module, \
+                mock.patch.object(overlay, "_back_up_case_fan_config", return_value="copy") as backup, \
+                mock.patch.object(overlay, "save_config", return_value=(True, "")) as save, \
                 mock.patch.object(overlay.tk, "Tk", side_effect=RuntimeError("window reached")):
             with self.assertRaisesRegex(RuntimeError, "window reached"):
                 app._initialize()
-        app.config["x"] = 123
-        with mock.patch.object(overlay, "save_config", return_value=(True, "")) as save:
+            save.assert_not_called()
+            board.assert_not_called()
+            module.assert_not_called()
+            backup.assert_not_called()
+            app.config["x"] = 123
             app._save_config(update_status=False)
-        saved = save.call_args.args[0]
-        self.assertEqual(saved["x"], 123)
-        self.assertTrue(saved["case_fans_enabled"])
-        self.assertTrue(saved["gpu_fans_enabled"])
+        save.assert_called_once_with(expected)
         self.assertFalse(app.config["case_fans_enabled"])
         self.assertFalse(app.config["gpu_fans_enabled"])
         self.assertIsNone(app.fan_worker.process)
+        self.assertIsNone(app.gpu_fan_worker.process)
 
     def test_default_python_launcher_reaches_existing_x64_launcher(self):
         with mock.patch.object(launch, "windows_only_mode", return_value=False), \

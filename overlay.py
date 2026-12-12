@@ -18,6 +18,7 @@ import logging.handlers
 import os
 import queue
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -121,10 +122,12 @@ HARDWARE_ACCESS_CLEAR_SECONDS = 15
 HARDWARE_ACCESS_POLL_SECONDS = 2
 STATUS_CONFIG_SAVE_ERROR = "config_save_error"
 STATUS_CONFIG_ADJUSTED = "config_adjusted"
-CONFIG_STATUSES = (STATUS_CONFIG_SAVE_ERROR, STATUS_CONFIG_ADJUSTED)
+STATUS_CONFIG_READ_ONLY = "config_read_only"
+CONFIG_STATUSES = (STATUS_CONFIG_SAVE_ERROR, STATUS_CONFIG_ADJUSTED, STATUS_CONFIG_READ_ONLY)
 STATUS_TEXT = {
     STATUS_CONFIG_SAVE_ERROR: "Config save failed",
     STATUS_CONFIG_ADJUSTED: "Config adjusted",
+    STATUS_CONFIG_READ_ONLY: "Config read-only this session",
     SENSOR_STATUS_PSUTIL_FALLBACK: "Sensors: psutil fallback",
     SENSOR_STATUS_PARTIAL: "Sensors: partial data",
     SENSOR_STATUS_WARMING_UP: "Sensors: warming up",
@@ -135,6 +138,7 @@ STATUS_TEXT = {
 STATUS_COLOR = {
     STATUS_CONFIG_SAVE_ERROR: "#f87171",
     STATUS_CONFIG_ADJUSTED: "#facc15",
+    STATUS_CONFIG_READ_ONLY: "#f87171",
     SENSOR_STATUS_PSUTIL_FALLBACK: "#facc15",
     SENSOR_STATUS_PARTIAL: "#facc15",
     SENSOR_STATUS_WARMING_UP: "#facc15",
@@ -2765,19 +2769,34 @@ def _clamp_overlay_position(x, y, window_width, window_height, virt_x, virt_y, v
     return min(max(x, virt_x), max_x), min(max(y, virt_y), max_y)
 
 
+class _ConfigLoadFailure(str):
+    """Keep the warning-string API while distinguishing unsafe fallback defaults."""
+
+
+def _config_file_present():
+    # An atomic save would replace the link itself, splitting shared settings.
+    try:
+        info = os.lstat(CONFIG_PATH)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+        raise OSError("HeatMap requires an independent regular settings file")
+    return True
+
+
 def load_config_result():
     defaults = _default_config()
-    if not os.path.exists(CONFIG_PATH):
-        return defaults, None
     try:
+        if not _config_file_present():
+            return defaults, None
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             cfg = json.load(f)
     except Exception as e:
-        message = f"Failed to load config: {e}"
+        message = _ConfigLoadFailure(f"Failed to load config: {e}")
         log.warning("%s (%s)", message, CONFIG_PATH, exc_info=True)
         return defaults, message
     if not isinstance(cfg, dict):
-        message = "Invalid config format"
+        message = _ConfigLoadFailure("Invalid config format")
         log.warning("%s in %s", message, CONFIG_PATH)
         return defaults, message
     cfg, invalid_keys = _normalize_config(cfg, defaults)
@@ -2790,18 +2809,21 @@ def load_config_result():
 
 def save_config(cfg):
     tmp_path = f"{CONFIG_PATH}.{uuid.uuid4().hex}.tmp"
+    staged = False
     try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
+        with open(tmp_path, "x", encoding="utf-8") as f:
+            staged = True
             json.dump(cfg, f, allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
+        _config_file_present()
         os.replace(tmp_path, CONFIG_PATH)
         return True, "Config saved"
     except Exception as e:
         message = f"Failed to save config: {e}"
         log.warning("%s (%s)", message, CONFIG_PATH, exc_info=True)
         try:
-            if os.path.exists(tmp_path):
+            if staged:
                 os.remove(tmp_path)
         except OSError:
             log.debug("Failed to remove temporary config file", exc_info=True)
@@ -2938,6 +2960,7 @@ class OverlayApp:
         # Hardware discovery runs on the sensor thread so it cannot delay Tk.
         self.computer = None
         self.config, config_warning = load_config_result()
+        self._config_read_only = isinstance(config_warning, _ConfigLoadFailure)
         self._windows_only = windows_only_mode()
         self._hardware_settings_to_preserve = {}
         if self._windows_only:
@@ -2949,12 +2972,16 @@ class OverlayApp:
                 self._hardware_settings_to_preserve[key] = self.config.get(key, False)
                 self.config[key] = False
         self._config_status = STATUS_CONFIG_ADJUSTED if config_warning else None
-        retired_board = _retire_unsupported_case_fan_profile(self.config)
-        retired_module = _retire_broken_shared_module(self.config)
+        can_retire = not (self._windows_only or self._config_read_only)
+        retired_board = can_retire and _retire_unsupported_case_fan_profile(self.config)
+        retired_module = can_retire and _retire_broken_shared_module(self.config)
         if retired_board or retired_module:
             try:
                 backup = _back_up_case_fan_config()
+                if not backup:
+                    raise OSError("Original case-fan config unavailable")
             except OSError:
+                self._config_read_only = True
                 log.warning("Could not back up old case-fan config; keeping it on disk", exc_info=True)
             else:
                 saved, message = save_config(self.config)
@@ -3152,8 +3179,7 @@ class OverlayApp:
             fg="#facc15", bg="#1a1a2e", anchor="w"
         )
         if self._driver_status == SENSOR_STATUS_DRIVER_MISSING:
-            self.status_label.configure(cursor="hand2")
-            self.status_label.bind("<Button-1>", lambda _event: self.prepare_pawnio_repair())
+            self.status_label.bind("<Button-1>", self._on_status_click)
         self._status_label_visible = False
         self._refresh_runtime_status()
         self._clamp_saved_position_to_visible_screen(persist=True)
@@ -3322,6 +3348,8 @@ class OverlayApp:
         return True
 
     def _current_runtime_status(self):
+        if getattr(self, "_config_read_only", False) is True:
+            return STATUS_CONFIG_READ_ONLY
         config_status = getattr(self, "_config_status", None)
         if config_status == STATUS_CONFIG_SAVE_ERROR:
             return config_status
@@ -3331,6 +3359,10 @@ class OverlayApp:
             return config_status
         status = getattr(self, "_sensor_status", None)
         return None if status == SENSOR_STATUS_WINDOWS_ONLY else status
+
+    def _on_status_click(self, _event):
+        if self._current_runtime_status() == SENSOR_STATUS_DRIVER_MISSING:
+            self.prepare_pawnio_repair()
 
     def _refresh_runtime_status(self):
         if not hasattr(self, "status_label"):
@@ -3344,6 +3376,7 @@ class OverlayApp:
         self.status_label.config(
             text=STATUS_TEXT.get(status, ""),
             fg=STATUS_COLOR.get(status, "#facc15"),
+            cursor="hand2" if status == SENSOR_STATUS_DRIVER_MISSING else "",
         )
         if not getattr(self, "_status_label_visible", False):
             self.status_label.pack(fill="x", pady=(2, 0))
@@ -3369,6 +3402,8 @@ class OverlayApp:
         self._refresh_runtime_status()
 
     def _save_config(self, update_status=True):
+        if getattr(self, "_config_read_only", False) is True:
+            return False, STATUS_TEXT[STATUS_CONFIG_READ_ONLY]
         persisted = self.config
         if getattr(self, "_windows_only", False) is True:
             persisted = dict(self.config, **getattr(self, "_hardware_settings_to_preserve", {}))
