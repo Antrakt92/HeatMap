@@ -2,15 +2,15 @@
 
 [Overview](../README.md) · [Sensor and cooling reference](REFERENCE.md)
 
-### Windows ARM64 / Snapdragon
+## Windows ARM64 and Snapdragon
 
-Install native ARM64 Python 3.10+ (3.13 is tested), then use the same checkout:
+Use native ARM64 Python 3.10 or newer with Tcl/Tk. Run these commands in PowerShell from the extracted folder or checkout.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt -c constraints-known-good.txt
-.venv\Scripts\python setup.py --preflight
-run_as_admin.bat
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints-known-good.txt
+.\.venv\Scripts\python.exe setup.py --preflight
+.\run_as_admin.bat
 ```
 
 The launcher detects ARM Windows, including when Python runs under x64
@@ -84,19 +84,24 @@ Settings are local to each checkout. Copied x64 fan controls are disabled at
 runtime on ARM64; saving display preferences preserves their original persisted
 flags. CPU fan calibration cannot be edited from the ARM monitoring backend.
 Keep hardware-specific commissioning files on their original machine.
-`python launch.py` selects the native ARM route or the existing x64 launcher.
+For a direct launch, `.\.venv\Scripts\python.exe launch.py` selects the
+native ARM route or the existing x64 launcher.
 Only the explicit internal handoff code 20 permits the batch launcher to
 continue into the x64 route; other native failures stop that launch.
 `setup.py --verify` still checks the repository's x64 artifacts without loading
 them. Its success does not verify live sensors; use the overlay and diagnostics.
 
-### Windows x64
+## Windows x64
 
 - 64-bit Python 3.10+
 - 64-bit Windows
 - Administrator privileges (required to read sensors)
 
-Exact production versions are pinned in `constraints-known-good.txt`: Python 3.10 uses pythonnet 3.1.0 and pycparser 3.0, while Python 3.11 and later use pythonnet 3.2.1 and pycparser 3.12. Preflight verifies the installed versions and the bundled CLR bridge; it does not read hardware sensors. A separate CI lane checks newer allowed versions. CI exercises 3.10, 3.13, and 3.14; other 3.10+ versions are less covered.
+[Requirements](../requirements.txt) declare supported ranges. Use
+[known-good constraints](../constraints-known-good.txt) for the exact versions
+that preflight checks. The [CI matrix](../.github/workflows/ci.yml) tests the
+locked environment and separately probes newer compatible releases. Use one
+of the matrix versions of Python with Tcl/Tk for a new x64 installation.
 
 ### Steps
 
@@ -109,32 +114,41 @@ Exact production versions are pinned in `constraints-known-good.txt`: Python 3.1
 2. **Create a virtual environment and install dependencies:**
    ```powershell
    python -m venv .venv
-   .venv\Scripts\python -m pip install -r requirements.txt -c constraints-known-good.txt
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints-known-good.txt
    ```
 
-3. **Prepare the monitoring libraries:**
+3. **Verify the bundled monitoring libraries.**
+
    ```powershell
-   .venv\Scripts\python setup.py
+   .\.venv\Scripts\python.exe -m pip check
+   .\.venv\Scripts\python.exe setup.py --verify
+   .\.venv\Scripts\python.exe setup.py --preflight
    ```
-   `setup.py` restores the complete Windows runtime from the exact NuGet assets
-   pinned in `runtime-lock.json`. Before replacing `lib/`, it verifies each
-   package's SHA-256, each DLL's exact path/hash/size, and the entire staged
-    runtime against `lib_manifest.json`; if any check fails, the previous working
-    runtime is preserved. The explicit equivalent is `python setup.py --restore-runtime`.
-    An interrupted replacement records the exact previous DLL set in a durable
-    restore journal before moving it. On the next restore, setup verifies those
-    bytes before recovering the previous set, including when the checked-out
-    manifest already describes a newer version. An unverified backup is left in
-    place for inspection and is never loaded automatically.
-    Close any running HeatMap instance before restoring: Windows cannot atomically
-    replace the CLR DLL directory while a process has its assemblies loaded.
-    Preflight also rejects unrecognized extra DLLs in `lib/`: they block the
-    elevated launch until the runtime is restored to the verified set.
+
+   A complete checkout or release already includes `lib/`. Verification checks
+   the DLL manifest and the shared fan module. Preflight checks the installed
+   Python packages and the verified CLR bridge without opening hardware sensors.
+   It can also report a PawnIO warning. Stop on errors before launching.
+
+   **Only for missing or damaged x64 DLLs**, close HeatMap first. Both
+   `setup.py --restore-runtime` and bare `setup.py` can replace `lib/`.
+   Use the explicit form and repeat verification after the repair.
+
+   ```powershell
+   .\.venv\Scripts\python.exe setup.py --restore-runtime
+   ```
+
+   Restore downloads the exact NuGet assets in `runtime-lock.json`, checks the
+   package hashes and DLL paths, sizes and hashes, then tests the staged CLR
+   bridge before replacement. Unrecognized DLLs block preflight. If replacement
+   is interrupted, keep the restore journal and backup together. The next
+   restore verifies the previous files before recovering them. DLL restoration
+   does not repair a damaged shared module or install the driver.
 
    CPU temperature and motherboard fan sensors also require the PawnIO driver.
-   Obtain a compatible installer through the verified process:
+   If the driver is missing, obtain the verified installer with this command.
    ```powershell
-   .venv\Scripts\python setup.py --download-pawnio
+   .\.venv\Scripts\python.exe setup.py --download-pawnio
    ```
    Setup pins the official version, verifies size, SHA-256, and Authenticode
    publisher/certificate, and only then displays the installer path. Run that
@@ -145,20 +159,15 @@ Exact production versions are pinned in `constraints-known-good.txt`: Python 3.1
 
    After installation and restart, verify that LHM actually opens and reads a CPU sensor:
    ```powershell
-   .venv\Scripts\python setup.py --hardware-smoke
+   .\.venv\Scripts\python.exe setup.py --hardware-smoke
    ```
    This command must run in an elevated terminal and succeeds only with a real,
    positive CPU temperature reading. It checks hardware-access conflicts and
    opens CPU sensors only; GPU, RAM/SPD, motherboard and storage discovery are disabled.
 
-   To check an existing `lib/` without downloading:
-   ```powershell
-   .venv\Scripts\python setup.py --verify
-   ```
-
 4. **Start HeatMap:**
    ```powershell
-   run_as_admin.bat
+   .\run_as_admin.bat
    ```
    The launcher checks candidates in this order: `.venv`, `venv`, then all
    `python.exe`/`pythonw.exe` pairs on `PATH`. It selects the first interpreter
@@ -167,10 +176,24 @@ Exact production versions are pinned in `constraints-known-good.txt`: Python 3.1
    so a newly installed empty Python at the start of `PATH` does not block a
    working environment, and stale packages are not accepted as supported.
    A degraded state with warnings only does not block UAC: the text is saved to
-   `%LOCALAPPDATA%\HeatMap\last_preflight_warning.txt`, and driver status remains
-   visible in the overlay.
+   `%LOCALAPPDATA%\HeatMap\last_preflight_warning.txt`. Settings errors take
+   priority in the overlay. If PawnIO is missing, its repair command remains
+   available under **Diagnostics**.
 
-   Or run manually as administrator:
-   ```powershell
-   .venv\Scripts\python overlay.py
-   ```
+   Use the launcher for routine starts. Running `overlay.py` directly bypasses
+   launcher preflight and can still act on saved controls and autostart settings.
+
+## Settings and recovery
+
+HeatMap keeps `overlay_config.json` beside `overlay.py`. Use an ordinary file
+local to this installation. A missing file on first launch uses defaults.
+Individual invalid fields can be adjusted. If the file cannot be read, is
+linked, contains invalid JSON or has a non-object root, HeatMap uses defaults
+for that session and preserves the original. If the required backup of a
+retired profile fails, the original is also protected.
+
+**Config read-only this session** means preferences will not be written to
+that file, including on exit. Close HeatMap and preserve the original before
+repairing it. Check file access and JSON structure or restore a known-good
+copy for this computer. Restart after the repair. Keep local settings and
+controller recovery files out of issue reports.
