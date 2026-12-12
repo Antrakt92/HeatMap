@@ -8,13 +8,13 @@ from test_ui_layout import TkTestCase, layout_app
 
 
 @contextmanager
-def mapped_layout_app(scaling=1.333, width=1280, height=900, *, windows_only=False):
+def mapped_layout_app(scaling=1.333, width=1280, height=900, *, windows_only=False, driver_installed=True):
     # Tk does not propagate Canvas child geometry fully while withdrawn.
     # Mapping only this disposable, alpha-zero, no-activate HWND permits actual
     # clipping checks without showing UI or taking foreground from another app.
     origin = 20000
     area = ((origin, origin, origin + width, origin + height),) * 2
-    with layout_app(scaling, height, windows_only=windows_only) as app:
+    with layout_app(scaling, height, windows_only=windows_only, driver_installed=driver_installed) as app:
         with mock.patch.object(overlay, "_get_monitor_areas", return_value=(area,)):
             app.config.update(x=origin, y=origin)
             app.root.geometry(f"+{origin}+{origin}")
@@ -28,6 +28,22 @@ def mapped_layout_app(scaling=1.333, width=1280, height=900, *, windows_only=Fal
 
 
 class LayoutAuditTests(TkTestCase):
+    def test_driver_repair_click_only_while_driver_warning_is_shown(self):
+        with (
+            mapped_layout_app(driver_installed=False) as (app, _area),
+            mock.patch.object(app, "prepare_pawnio_repair") as repair,
+        ):
+            app.root.update_idletasks()
+            app._set_config_status(overlay.STATUS_CONFIG_SAVE_ERROR)
+            app.status_label.event_generate("<Button-1>")
+            repair.assert_not_called()
+            self.assertNotEqual(app.status_label.cget("cursor"), "hand2")
+
+            app._set_config_status(None)
+            self.assertEqual(app.status_label.cget("cursor"), "hand2")
+            app.status_label.event_generate("<Button-1>")
+            repair.assert_called_once_with()
+
     def test_device_temperatures_and_volume_capacity_fit_without_clipping(self):
         for scaling in (1.333, 2.0):
             with self.subTest(scaling=scaling), mapped_layout_app(scaling=scaling, height=700) as (app, area):

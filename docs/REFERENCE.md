@@ -2,11 +2,22 @@
 
 [Overview](../README.md) · [Setup](SETUP.md) · [Contributing](../CONTRIBUTING.md)
 
-Run command examples from the repository root. Fan-control profiles apply only
-to the exact hardware and wiring described below. Monitoring remains available
-on other supported systems; fan control is optional.
+Command examples assume the repository root. Optional fan control requires
+Windows x64 and the exact hardware and wiring described below.
+**Commissioning can change fan speeds on real hardware** even without `--enable`.
+The scripts can also close HeatMap and write reports. Saved controls can resume
+on the next launch.
 
 ## Sensor readings
+
+On **Windows ARM64**, including under x64 Python emulation, HeatMap uses Windows
+counters and firmware data. The main view shows CPU and GPU load, available
+clocks, RAM and volume usage. Component temperatures appear only when identified.
+`Display → Details` lists ACPI thermal zones. Firmware manages cooling.
+See [Setup](SETUP.md) for sensor availability and first-launch requirements.
+
+On **Windows x64**, the following readings depend on the installed hardware
+and drivers.
 
 | Component | Metrics |
 |-----------|---------|
@@ -17,9 +28,17 @@ on other supported systems; fan control is optional.
 | **Case** | RPM and available percentage for each SYS header; controller warnings when needed |
 | **Warnings** | Overheating, a large Hotspot–Core difference, a previously spinning fan stopping under load, and memory/disk usage |
 
-CPU/GPU/RAM update every 2 seconds; storage sensors and local volume capacity update approximately every 30 seconds to avoid unnecessary I/O. Storage rows combine the drive letter, model, temperature, and fullness, for example `C: 980 PRO 500GB 36°C 78.2%`. Used/total GiB are omitted from the main rows; detailed capacity remains in Copy diagnostics. Fullness comes from Windows volume capacity, not the physical drive's LHM aggregate.
+CPU, GPU and RAM readings refresh every two seconds. Volume usage and drive
+temperatures refresh roughly every 30 seconds. A compact row such as
+`C: 980 PRO 500GB 36°C 78.2%` shows usage for that Windows volume.
+`Diagnostics → Copy diagnostics` includes detailed capacity.
 
-Temperature is joined to a volume only when Windows confirms a single physical disk and LHM supplies the same disk number. Model names and discovery order are never used to infer a match. If the mapping is unknown or spans devices, the volume keeps its percentage with an unavailable temperature, and unmatched physical temperatures remain separate. Multiple partitions on one device retain their own fullness values.
+HeatMap pairs a volume with a temperature only when Windows identifies a single
+physical disk by number. An unknown or spanned volume keeps its own usage
+percentage. On x64, separate disk probes use Windows storage properties and
+fall back to DiskInfoToolkit SMART. Unmatched disks can appear separately.
+On ARM64, the volume probe uses Windows storage properties, including a
+read-only UFS case-temperature query on supported devices.
 
 Capacity rows, warnings, alerts, and usage peaks all use Windows volume readings. The warning panel also shows free GiB, using the same 80% warning and 90% critical thresholds. Volume read failures remain visible in the panel and Copy diagnostics. Expired readings are not displayed as current, and fresh volume rows remain available if hardware-temperature readings fail.
 
@@ -52,13 +71,13 @@ peaks use neutral colors: their color does not establish that a component is saf
 
 ### Temperatures and thresholds
 
-`Core` is the normal GPU Core/Edge sensor. `Hotspot` is the hottest point on the die
-(junction), and `Memory temp` is the video memory temperature. The percentage next
-to `VRAM` shows its usage. All three temperatures are visible without enabling
-Details. If Core is unavailable, its row shows `--`; Hotspot or memory readings
-are not substituted. Each sensor triggers alerts independently: a cool Core does
-not hide a hot Hotspot. Details breaks down the temperatures and records separate
-Hotspot and memory peaks until Reset peaks or a restart.
+On x64, the main GPU rows show `Core` (Core/Edge), `Hotspot` (junction),
+`Memory temp` (video memory temperature) and `VRAM` usage. A missing Core
+reading appears as `--`. Each temperature can trigger an alert independently.
+`Display → Details` shows separate Hotspot and memory peaks until
+`Alerts & limits → Reset recorded peaks` or a restart.
+
+The thresholds below are built in. The menu lets you view them and toggle sound.
 
 | Metric | Yellow at | Red / alert at |
 |------------|-----------|-------------------|
@@ -78,20 +97,21 @@ as a normal green state just because Core is substantially cooler. If it persist
 under load, reduce the load and check the cooling; GPU clocks remain under driver
 control. Optional case and GPU fan control is described below.
 
-When the GPU worker supplies fresh activity for an unambiguous matching board,
-GPU load uses AMD ADLX and is marked `drv`. Otherwise it uses the busiest available Windows D3D engine on the selected adapter,
+On x64, HeatMap uses AMD ADLX for GPU load when the GPU worker supplies fresh
+activity for an unambiguous matching board. The reading is marked `drv`.
+Otherwise it uses the busiest available Windows D3D engine on the selected adapter,
 including 3D, compute, copy and video engines, following Task Manager's aggregation
 rule. Engine percentages are not added. If valid D3D readings are unavailable,
 HeatMap falls back to the driver's GPU Core activity counter; that counter can
 differ substantially from Windows utilization and is marked `drv`. Different sampling intervals can
 also cause small differences from Task Manager. Raw sensors remain in diagnostics.
 
-CPU `GHz max` is the highest reported core clock, not an average or effective
-clock; sleeping cores can retain a high reported clock. Package/Tctl readings take
+On x64, CPU `GHz max` is the highest reported core clock. Sleeping cores
+can retain a high reported clock. Package/Tctl readings take
 priority over CCD temperatures. CPU load is busy time across logical processors,
 not a frequency-weighted performance percentage.
 
-GPU selection prefers available sensor devices, AMD/NVIDIA over Intel, then the
+On x64, GPU selection prefers available sensor devices, AMD/NVIDIA over Intel, then the
 largest reported dedicated-memory capacity and a stable name/identifier tie-break.
 Temperature and load do not choose the adapter. Diagnostics show its name and ID.
 VRAM used/total must come from a complete pair on that adapter: Windows dedicated
@@ -130,13 +150,11 @@ from 95%. The color indicates proximity to full speed, not overheating, and does
 not independently trigger a sound. The window fits its width to the content with
 a smaller minimum size; long warnings wrap within that width.
 
-For SSDs, the main `Temperature`/Composite sensor takes priority over `Temperature 2`.
-All additional temperatures are available in Details → Disk sensors. SMART
-Warning/Critical values are not current readings and are not displayed as the
-drive temperature. If there is no named primary sensor, the hottest available
-reading is used.
+On x64, the SMART fallback uses the drive's primary temperature.
+`Display → Details` shows additional readings under `Disk sensors` when
+available. HeatMap excludes SMART Warning/Critical limits from current readings.
 
-VRAM shows used/total GiB and a percentage in its main row without enabling Details.
+On x64, VRAM shows used/total GiB and a percentage in its main row without enabling Details.
 RAM separately shows system memory capacity. If VRAM capacity is unavailable,
 the available percentage is still shown; unknown values are not inferred from
 the GPU model.
@@ -233,9 +251,11 @@ change stops assistance and preserves those external settings. This is ownership
 verification, not detection of which GCC page is open. Known driver-installation
 processes and other competing hardware tools remain blocked.
 
-To test without enabling: `.venv\Scripts\python.exe tools\commission_gpu_fans.py`.
-To test, save ON, and restart HeatMap normally, run the same command with `--enable`
-from an administrator terminal. The script does not request elevation itself.
+The command `.venv\Scripts\python.exe tools\commission_gpu_fans.py` runs the
+full-speed test, checks restoration and writes a report. With `--enable` from
+an administrator terminal, it also closes HeatMap, saves ON after verified
+restoration and attempts to restart HeatMap. The script never requests elevation.
+The menu toggle can start automatic control without this separate test.
 No libraries or drivers are installed. If the worker is forcibly terminated,
 the driver retains the last HeatMap curve, reaching 100% at 90°C at the driver's
 own temperature input. On its next startup, the GPU controller checks the journal
@@ -376,11 +396,11 @@ explicitly enable the shared profile. From an administrator terminal:
 .venv\Scripts\python.exe tools\commission_shared_fans.py --enable
 ```
 
-The check closes HeatMap normally, backs up the configuration, and verifies full
-speed on all four fans and return to motherboard control. Only after successful
-restoration does it save `case_fans_shared_enabled=true` and start HeatMap.
-Without `--enable`, it only tests and restores control. Results and the backup
-are stored in `%LOCALAPPDATA%/HeatMap/shared-controller-2026-09-06/`.
+With or without `--enable`, the check closes HeatMap, backs up the configuration,
+tests full speed on all four fans and verifies return to motherboard control.
+After successful restoration the script attempts to restart HeatMap.
+Only `--enable` saves the verified profile. Results and the backup are stored
+in `%LOCALAPPDATA%/HeatMap/shared-controller-2026-09-06/`.
 This command does not change sound or autostart settings.
 
 With this profile, **Cooling status and policy** shows `AUTO …% · SYS 1/2/4/5`. All four fans follow the same
@@ -402,7 +422,7 @@ mean the other fans are off. The command percentage and fraction of rated RPM
 (`~`) are not measured airflow; they cannot alone be used to compare different
 fan models.
 
-Disk temperatures and model names are read in separate processes, one per
+On x64, disk temperatures and model names are read in separate processes, one per
 physical disk confirmed by Windows device aliases. Mounted volumes are joined
 only through their confirmed disk extents; unmounted disks remain separate rows.
 Each probe has an eight-second timeout and refreshes approximately every
@@ -455,8 +475,8 @@ compiling software does not restrict sensors. A deliberate pause with confirmed
 fan restoration shows the access conflict without misleading controller-failure
 or OFF → ON instructions.
 
-Saved case-fan control is disabled on a board that does not match its selected
-profile. B550 calibration cannot activate the B850 profile. On the exact B850
+On x64, HeatMap disables saved case-fan control on a board that does not match
+its selected profile. B550 calibration cannot activate the B850 profile. On the exact B850
 board, IT8696E tach channels 0/4 display CPU/CPU OPT and 1/2/3 display SYS1/2/3.
 Display mapping alone does not enable control; the separate commissioning check
 above is required.
@@ -467,14 +487,18 @@ sensor thread, including its age, without opening another hardware monitor.
 Snapshot age appears before the readings, and old or paused snapshots are marked
 as historical so they cannot be mistaken for live measurements.
 
-On the supported B550 board with connected case fans, run **`enable_case_fans.bat`**
-once and accept UAC. Do not run it on a different board or disconnected fans. Activation
-closes the previous HeatMap instance from this checkout normally, checks RPM at
-100%, verifies restoration of the previous control, saves the setting, enables
-sound alerts and autostart, and starts the updated HeatMap. A failed check is not
-treated as successful setup. The result is stored in
-`%LOCALAPPDATA%/HeatMap/activation-result.json`. A configuration backup is saved
-in the same folder before changes. You can disable `Automatic case fans` in the menu.
+For the supported B550 setup, confirm the board, connected fans and saved
+profile before using **`enable_case_fans.bat`**. The tool uses the selected
+profile, including B850 if configured. Follow the separate B850 commissioning
+instructions above for that board.
+
+Activation requests elevation, closes this checkout's running HeatMap instance
+normally, checks RPM at 100% and verifies restoration of the previous control.
+It backs up any existing settings before saving the calibration and enabling
+automatic case fans. It preserves the sound preference, attempts to enable
+autostart and launches HeatMap. Check `autostart_ok` separately in
+`%LOCALAPPDATA%/HeatMap/activation-result.json`. Backups are in the same folder.
+Use **Cooling → Automatic case fans** to disable control.
 
 Each component has its own linearly interpolated curve; the **highest cooling
 demand** is selected, not an average temperature:
@@ -507,8 +531,9 @@ thermal load, SYS1/SYS2 receive a 100% target. An unavailable tachometer means
 missing data, not a proven stop: a separate warning appears after 10 seconds.
 This assistance does not replace a working fan or cooling repairs.
 
-During first-time setup, when saved channels do not match, or when a check is
-explicitly requested, the first 15 seconds verify full speed. The command must
+Starting B550 control from the menu or a saved setting can run a 15-second
+full-speed check if calibration is missing or the saved channels do not match.
+Explicit commissioning repeats that check. The command must
 be confirmed and RPM must rise by at least 8% over its baseline (unless the
 initial command was already 95–100%). No response means the wiring/mode needs
 checking; the program does not switch PWM/DC blindly. During normal startup
@@ -584,11 +609,6 @@ GPU control access must remain available for two seconds of responsive polling.
 Worker-reported ownership conflicts after native initialization require manual review.
 Automatic recovery preserves the GPU settings conflict check.
 
-Autostart from a user-writable checkout retains the normal UAC prompt at Windows
-login. After HeatMap starts, the profile regulates itself. Fully silent privileged
-autostart requires a separate protected installation, which this release does
-not create.
-
 AMD also [distinguishes Current and Junction Temperature in Adrenalin](https://www.amd.com/en/resources/support-articles/faqs/DH3-038.html).
 Sensor names were checked against the [source of the LibreHardwareMonitor version in use](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/30395c48a7f912894a7c392db8c11e1b97859658/LibreHardwareMonitorLib/Hardware/Gpu/AmdGpu.cs).
 For the [980 PRO](https://download.semiconductor.samsung.com/resources/data-sheet/Samsung-NVMe-SSD-980-PRO-Data-Sheet_Rev.2.1_230509_10129500052824.pdf)
@@ -619,14 +639,17 @@ those sensors are absent, the highest available CPU temperature is used.
 - **A fixed place on the desktop** — the widget stays in place beneath application windows
 - **Dragging** — hold the title bar and drag it wherever you want
 - **Alerts** — sound at the red thresholds in the table above; repeats no more than once a minute, and stale data does not trigger alerts
-- **Autostart** — a least-privilege task starts HeatMap after login with no configured delay and shows the normal UAC prompt before accessing sensors. This does not promise to start before other applications: startup order and UAC timing depend on Windows and the user.
+- **Autostart** — the least-privilege `HWMonitorOverlay` task runs the launcher at login with no configured delay. Windows determines startup order.
 - **Always on top** — toggle through the settings menu (⚙)
 - **Position memory** — remembers its location between sessions
 
-When `run_as_admin.bat` is started from Codex, HeatMap relays startup through
-its verified Windows task so closing Codex does not terminate the overlay. This
-requires Autostart to be enabled. Other launch sources continue to use the
-normal UAC launcher.
+After preflight, `run_as_admin.bat` selects the Windows backend. On ARM64 the
+launcher starts HeatMap directly without UAC. The first launch may download
+and verify ACPICA iASL for thermal identification.
+
+On x64 the launcher requests elevation through UAC. When it detects Codex,
+it first delegates startup to the verified Windows task so HeatMap can outlive
+the Codex session. This route requires Autostart to be enabled.
 
 `Raise on edge` temporarily raises the widget above windows when you hover over
 the right edge of the work area. Its position and size stay unchanged: hovering
@@ -663,8 +686,9 @@ is adjusted only as much as necessary to keep the widget and its controls access
 
 ## Controls
 
-CPU, GPU, and CASE COOLING have section headings. The standalone cyan RAM row
-and orange drive rows follow without extra headings.
+The main view groups CPU and GPU readings above the RAM and drive rows.
+On x64 it also shows CASE COOLING. On ARM64 the fan, Hotspot, video memory
+temperature and VRAM rows are hidden.
 The ⚙ title-bar button opens the settings menu with four sections.
 The widget stays temporarily raised while the pointer is over its menu or dialogs;
 leaving the widget, settings and active edge closes settings and ends the raise.
@@ -676,15 +700,15 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 | Always on top | Display → Always on top |
 | Autostart | Display → Autostart |
 | Sound on/off | Alerts & limits → Alerts |
-| Automatic case fans | Commission the matching B550/B850 profile described in this reference; then Cooling → Automatic case fans |
-| Automatic GPU fans | Cooling → Automatic GPU fans |
-| CPU fan percentage | Cooling → CPU fan % reference |
+| Automatic case fans (x64) | Commission the matching B550/B850 profile first, then use Cooling → Automatic case fans |
+| Automatic GPU fans (supported x64 profile) | Cooling → Automatic GPU fans |
+| CPU fan percentage (x64) | Cooling → CPU fan % reference |
+| Controller status | Cooling → Cooling status and policy... |
 | Raise above windows when hovering at the edge | Display → Raise on edge |
 | Extended metrics | Display → Details |
-| Labels and thresholds explained | Alerts & limits → Colors, thresholds and sensor guide |
+| Labels and thresholds explained | Alerts & limits → Colors, thresholds and sensor guide... |
 | Sensor diagnostics | Diagnostics → Copy diagnostics |
-| Prepare PawnIO repair | Diagnostics → Prepare verified PawnIO repair |
-| Quick PawnIO repair | Click the red "Driver: install PawnIO" row |
+| Prepare repair when PawnIO is missing (x64) | Diagnostics → Prepare verified PawnIO repair... or click `Driver: install PawnIO` when shown |
 | Log | Diagnostics → Open log file / Copy log path |
 | Reset peaks | Alerts & limits → Reset recorded peaks |
 | Close | ✕ button or Close HeatMap |
@@ -720,8 +744,8 @@ in the [September 5 audit](audit-2026-09-05.md).
 
 The source checkout and its virtualenv are writable by a regular user, so Task
 Scheduler must not execute them with `HighestAvailable` without fresh consent.
-HeatMap creates a `LeastPrivilege` task that runs the normal launcher; elevation
-happens only through a visible UAC prompt. Old unsafe tasks are migrated through
+HeatMap creates a `LeastPrivilege` task that runs the normal launcher.
+Only the x64 route requests elevation. Old unsafe tasks are migrated through
 a disable/verification/delete/re-create sequence. XML is passed to Task Scheduler
 in memory, without privileged reading of a file from the user's `%TEMP%`.
 Autostart must be configured by the same Windows account that opened the desktop
@@ -731,15 +755,14 @@ sensor deadlines do not inherit Scheduler's background CPU/I/O/memory priority.
 Enabled owned tasks with the old background setting are migrated on startup;
 disabled autostart preferences remain disabled.
 A checkout path containing `%` is unsupported for the Task Scheduler action
-because `cmd.exe` performs environment expansion. Silent autostart without UAC
-requires a separate protected installation in an admin-owned location; checking
-the checkout's ACLs/hashes does not simulate such an installation. Automatic task
-restart is intentionally disabled: a retry policy for an interactive UAC launcher
-would create repeated consent prompts.
+because `cmd.exe` performs environment expansion. Silent privileged startup on
+x64 would require a separate installation in an admin-owned location.
+Automatic task restart is disabled to avoid repeated consent prompts.
 
 ## Technologies
 
 - **Python** + **tkinter** — user interface
-- **LibreHardwareMonitor** — sensor readings through .NET interop (pythonnet)
+- **LibreHardwareMonitor** — x64 sensor readings through .NET interop (pythonnet)
+- **Windows counters and ACPI** — native monitoring on ARM64
 - **psutil** — additional system metrics
 - **Windows API (ctypes)** — window placement beneath applications and raising without stealing focus

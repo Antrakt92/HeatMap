@@ -8,3 +8,11 @@ overlay_config.json
 nul
 lib/*.bak
 .claude/
+
+# Local fallback data when LOCALAPPDATA is missing
+/HeatMap.log
+/HeatMap.log.*
+/config-before-board-change-*.json
+/overlay_config.json.*.tmp
+/HeatMap/fan-status/
+/HeatMap/gpu-fan-status/

@@ -23,7 +23,7 @@ def settle_layout(app):
 
 
 @contextmanager
-def layout_app(scaling=1.333, height=720, *, windows_only=False):
+def layout_app(scaling=1.333, height=720, *, windows_only=False, driver_installed=True):
     real_tk = overlay.tk.Tk
     def hidden_root():
         root = real_tk()
@@ -39,7 +39,7 @@ def layout_app(scaling=1.333, height=720, *, windows_only=False):
             stack.enter_context(mock.patch.object(overlay.OverlayApp, name))
         stack.enter_context(mock.patch.object(overlay.tk, "Tk", side_effect=hidden_root))
         stack.enter_context(mock.patch.object(overlay, "_get_monitor_areas", return_value=areas))
-        stack.enter_context(mock.patch.object(overlay, "is_pawnio_driver_installed", return_value=True))
+        stack.enter_context(mock.patch.object(overlay, "is_pawnio_driver_installed", return_value=driver_installed))
         stack.enter_context(mock.patch.object(overlay, "load_config_result", return_value=(overlay._default_config(), None)))
         stack.enter_context(mock.patch.object(overlay, "save_config", return_value=(True, "")))
         app = overlay.OverlayApp(overlay.AutostartReconcileResult(False, True, "disabled", False))

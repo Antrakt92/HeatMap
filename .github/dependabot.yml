@@ -9,8 +9,6 @@ updates:
       python-dependencies:
         patterns: ["*"]
         update-types: [minor, patch]
-    commit-message:
-      prefix: "[skip ci]"
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -20,5 +18,3 @@ updates:
       github-actions:
         patterns: ["*"]
         update-types: [minor, patch]
-    commit-message:
-      prefix: "[skip ci]"

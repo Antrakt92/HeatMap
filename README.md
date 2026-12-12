@@ -25,6 +25,10 @@ title bar to position it; the app remembers its location.
 
 ## What it shows
 
+The table describes Windows x64 with supported sensors. On ARM64, HeatMap
+uses native Windows counters and firmware data. The [setup guide](docs/SETUP.md#windows-arm64-and-snapdragon)
+describes the readings available on that backend.
+
 | Component | Metrics |
 |-----------|---------|
 | **CPU** | Package/Tctl temperature, highest reported core frequency, load (%), RPM of both fans, and percentage when available |
@@ -41,35 +45,22 @@ unavailable. Use **Display → Details** for additional metrics and
 
 ## Installation
 
-HeatMap selects its backend automatically on both **Windows x64 and ARM64**.
-On ARM64 (including Snapdragon laptops), native Windows monitoring shows CPU
-load/frequency, current GPU engine clock/load, ACPI thermal-zone temperatures, RAM and fixed-volume
-capacity without administrator access, pythonnet, LibreHardwareMonitor or PawnIO.
-HeatMap automatically reads firmware thermal associations and supported SoC
-sensor profiles. CPU/SoC and GPU-zone temperatures appear in their component
-rows when identified; unidentified zones remain in the thermal-zone section.
-Volume-to-device mapping supplies the disk manufacturer/model independently of
-temperature support. Disk temperature and fullness take priority over long
-device names, which are shortened with an ellipsis. No GiB totals are added to
-the compact disk row. Native UFS devices can report case temperature through
-their standard read-only attribute. Details and diagnostics
-show sensor identities, full device names and sources; anonymous thermal zones
-are kept in Details rather than duplicated on the main display.
-Fan RPM/control and unsupported drive temperatures may remain unavailable. Firmware continues
-to manage cooling. The same source tree retains
-the existing hardware-monitoring backend and commissioned profiles on x64.
-Use native ARM64 Python on an ARM64 computer.
+HeatMap selects its backend automatically. On x64 it uses LibreHardwareMonitor.
+On ARM64, use native ARM64 Python. Windows supplies available CPU and GPU
+metrics, memory, disk capacity and identified thermal zones. The firmware
+manages cooling. HeatMap does not need elevation, PawnIO or the x64 DLLs on ARM64.
 
-HeatMap requires **64-bit Windows and 64-bit Python 3.10 or newer**, plus
-administrator access for x64 hardware sensors. The release ZIP contains the Python application;
-it is not a standalone executable installer.
+Use **64-bit Windows and 64-bit Python** with Tcl/Tk. Python 3.13 is a tested
+choice on both architectures. The minimum Python version is 3.10. On x64,
+administrator access is required for hardware sensors. The release ZIP contains
+the Python application and requires a separate Python installation.
 
 1. Download and extract the [latest release](https://github.com/Antrakt92/HeatMap/releases/latest),
    or clone this repository.
 2. Follow the [setup guide](docs/SETUP.md) to create a virtual environment,
    install the pinned dependencies and prepare the verified monitoring runtime.
-3. Start `run_as_admin.bat`. On x64, accept the Windows UAC prompt; ARM64
-   monitoring starts without elevation.
+3. Start `.\run_as_admin.bat` from PowerShell in the extracted folder.
+   The x64 launcher requests elevation through UAC. ARM64 starts without it.
 
 The setup guide also covers the PawnIO driver needed for x64 CPU and motherboard
 sensors. Runtime and driver downloads are verified before use.
@@ -82,23 +73,29 @@ sensors. Runtime and driver downloads are verified before use.
 | Open settings | Click the gear button |
 | Keep it above windows | Display → Always on top |
 | Raise it temporarily | Display → Raise on edge |
-| Start with Windows | Display → Autostart; x64 sensor access still prompts for UAC |
-| Change alerts and thresholds | Alerts & limits |
-| Inspect readings and controller status | Diagnostics |
+| Start with Windows | Display → Autostart (UAC on x64) |
+| Turn sound alerts on or off | Alerts & limits → Alerts |
+| View thresholds | Alerts & limits → Colors, thresholds and sensor guide |
+| Inspect controller status | Cooling → Cooling status and policy |
+| Copy a report | Diagnostics → Copy diagnostics |
 
 ## Optional fan control
 
-Monitoring and fan control are separate. Automatic fan control starts only
-after the matching profile has been explicitly commissioned. Supported profiles
-target specific Gigabyte B550/B850 motherboards and the Gigabyte RX 7900 XT
-Gaming OC; they do not provide generic support for every board or GPU.
+Monitoring works without automatic fan control. On x64, the Cooling menu can
+start controllers for specific Gigabyte B550/B850 boards and the Gigabyte
+RX 7900 XT Gaming OC. Saved settings can restart them at the next launch.
+On a supported B550 profile without matching calibration, startup can include
+a full-speed fan check.
 
-Read the [sensor and cooling reference](docs/REFERENCE.md) before enabling a
-profile. It describes exact hardware, activation commands, restoration behavior,
-conflicts and limitations. Temperature colors are application warning thresholds,
-not manufacturer safety limits or proof of hardware damage.
+Review the [cooling reference](docs/REFERENCE.md#automatic-case-cooling) and
+[GPU requirements](docs/REFERENCE.md#automatic-gpu-fans) before enabling a
+controller. Temperature colors show application warning thresholds only.
 
 ## Help and development
+
+If you see **Config read-only this session**, HeatMap has protected your
+settings file. Check [settings and recovery](docs/SETUP.md#settings-and-recovery)
+before editing or replacing it.
 
 For a problem, include your HeatMap version, Windows version, relevant hardware,
 steps to reproduce and a redacted diagnostic report. Review reports before
