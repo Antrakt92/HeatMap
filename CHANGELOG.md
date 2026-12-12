@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.3 — 2026-12-12
+
+- HeatMap keeps the original settings file intact if it cannot read it or
+  back it up before retiring an old cooling profile. The overlay shows
+  `Config read-only this session`. Changes made during that session are
+  temporary. Use a regular, unlinked `overlay_config.json` in each installation.
+- Saving display preferences on Windows ARM64 now preserves the desktop
+  fan calibration and controller selections for the next x64 launch.
+- Clicking a settings error no longer opens PawnIO repair. When the driver
+  is missing, the repair command remains available under Diagnostics.
+- Updated the Windows setup and troubleshooting guides. Automated checks
+  now cover dependency updates and distinguish local Python environments
+  from executables shipped in the source.
+
 ## 1.6.2 — 2026-11-20
 
 - Restore automatic GPU and case cooling when a fan controller detects a
