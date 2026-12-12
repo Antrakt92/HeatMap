@@ -49,7 +49,7 @@ class CommissioningRecoveryTests(unittest.TestCase):
                 saved_configs.append(dict(config))
                 return True, ''
 
-            stack.enter_context(mock.patch.dict(os.environ, LOCALAPPDATA=directory))
+            stack.enter_context(mock.patch.object(os, "environ", dict(os.environ, LOCALAPPDATA=directory)))
             stack.enter_context(mock.patch.object(module.sys, 'argv', ['commission', '--enable']))
             stack.enter_context(mock.patch.object(module.sys, 'executable',
                                                  str(Path(directory) / 'python-env' / 'python.exe')))

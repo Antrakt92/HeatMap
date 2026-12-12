@@ -60,9 +60,10 @@ class ActivationTests(unittest.TestCase):
         def verified(_client, samples):
             samples.append(dict(verified_full_rpm=reference))
             return dict(restore_confirmed=True)
+        # Restoring os.environ with patch.dict can lose empty Windows Git variables.
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.dict(os.environ, LOCALAPPDATA=directory),
+            mock.patch.object(os, "environ", dict(os.environ, LOCALAPPDATA=directory)),
             mock.patch.object(activation.overlay, "_is_admin", return_value=True),
             mock.patch.object(activation.subprocess, "run", return_value=mock.Mock(returncode=0)),
             mock.patch.object(activation, "close_previous_overlay"),

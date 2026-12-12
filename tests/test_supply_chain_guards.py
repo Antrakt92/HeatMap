@@ -1,12 +1,38 @@
 """Supply-chain guards: orphan artifacts, version pins, preflight integrity."""
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import setup
+
+
+def _executable_orphans(root):
+    orphans = set()
+    for folder, directories, files in os.walk(root):
+        directory = Path(folder)
+        if directory == root:
+            for name in (".venv", "venv"):
+                env = root / name
+                if (
+                    name in directories
+                    and (env / "pyvenv.cfg").is_file()
+                    and (env / "Scripts/python.exe").is_file()
+                ):
+                    directories.remove(name)
+        for name in files:
+            if name.casefold().endswith(".exe"):
+                orphans.add((directory / name).relative_to(root).as_posix())
+
+    # Tracked executables are forbidden even inside a venv or missing on disk.
+    # A source archive has no index and needs no Git installation.
+    if (root / ".git").exists():
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", ":(icase)*.exe"], cwd=root)
+        orphans.update(os.fsdecode(path) for path in tracked.split(b"\0") if path)
+    return sorted(orphans)
 
 
 class OrphanArtifactGuardTests(unittest.TestCase):
@@ -22,17 +48,47 @@ class OrphanArtifactGuardTests(unittest.TestCase):
             )
 
     def test_repo_contains_no_executable_orphans(self):
-        orphans = sorted(
-            str(path.relative_to(setup.APP_DIR)) for path in Path(setup.APP_DIR).rglob("*.exe")
-            if path.is_file() and ".venv" not in path.parts
-        )
         self.assertEqual(
-            orphans,
+            _executable_orphans(Path(setup.APP_DIR)),
             [],
             "orphan executables in the repository; the runtime is restored "
             "from runtime-lock.json and the PawnIO installer via "
             "'python setup.py --download-pawnio', never from committed binaries.",
         )
+
+    def test_archive_ignores_only_real_root_environments_without_using_git(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (".venv", "venv", "nested/.venv", "venv-old"):
+                env = root / name
+                (env / "Scripts").mkdir(parents=True)
+                (env / "pyvenv.cfg").write_text("home = synthetic", encoding="utf-8")
+                (env / "Scripts" / "python.exe").touch()
+            (root / "unexpected.EXE").touch()
+            with mock.patch("subprocess.check_output", side_effect=AssertionError("Unexpected Git call in ZIP")):
+                self.assertEqual(_executable_orphans(root), [
+                    "nested/.venv/Scripts/python.exe", "unexpected.EXE", "venv-old/Scripts/python.exe",
+                ])
+
+    def test_named_folder_without_both_environment_markers_is_not_exempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".venv" / "Scripts").mkdir(parents=True)
+            (root / ".venv" / "Scripts" / "python.exe").touch()
+            (root / "venv").mkdir()
+            (root / "venv" / "pyvenv.cfg").touch()
+            (root / "venv" / "tool.exe").touch()
+            self.assertEqual(_executable_orphans(root), [".venv/Scripts/python.exe", "venv/tool.exe"])
+
+    def test_git_index_includes_even_venv_and_missing_binaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".git").touch()  # Linked worktrees have a file instead of a directory.
+            (root / ".venv" / "Scripts").mkdir(parents=True)
+            (root / ".venv" / "Scripts" / "python.exe").touch()
+            (root / ".venv" / "pyvenv.cfg").touch()
+            with mock.patch("subprocess.check_output", return_value=b".venv/Scripts/python.exe\0missing.EXE\0"):
+                self.assertEqual(_executable_orphans(root), [".venv/Scripts/python.exe", "missing.EXE"])
 
 
 class LockedVersionPinTests(unittest.TestCase):

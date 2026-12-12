@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,7 +110,7 @@ class ExplicitRetryRoutingTests(unittest.TestCase):
     def test_client_accepts_external_only_for_explicit_start(self):
         for explicit in (False, True):
             with self.subTest(explicit=explicit), tempfile.TemporaryDirectory() as directory, \
-                    patch.dict('os.environ', {'LOCALAPPDATA': directory}), \
+                    patch.object(os, 'environ', dict(os.environ, LOCALAPPDATA=directory)), \
                     patch.object(gpu_fans.subprocess, 'Popen') as popen:
                 client = gpu_fans.GpuWorkerClient(directory)
                 if explicit:
