@@ -784,6 +784,10 @@ HeatMap creates a `LeastPrivilege` task that runs the normal launcher.
 Only the x64 route requests elevation. Old unsafe tasks are migrated through
 a disable/verification/delete/re-create sequence. XML is passed to Task Scheduler
 in memory, without privileged reading of a file from the user's `%TEMP%`.
+A launch through a local directory junction can use an existing task for
+the resolved installation directory. HeatMap resolves its own directory only,
+confirms directory identity and checks the launcher arguments and working
+directory as a pair. This leaves an already valid task unchanged.
 Autostart must be configured by the same Windows account that opened the desktop
 session; over-the-shoulder UAC using different administrator credentials is rejected.
 The task explicitly uses ordinary interactive priority (Scheduler level 6), so

@@ -31,6 +31,55 @@ class ImmediateAutostartTests(unittest.TestCase):
         self.assertTrue(result.enabled)
         enable.assert_called_once_with(expected_existing=self.old)
 
+    def test_junction_launch_recognizes_the_same_registered_installation_without_migration(self):
+        target = self.current.working_directory
+        alias = r"C:\Desktop links\HeatMap"
+        with (
+            mock.patch.object(overlay, "APP_DIR", alias),
+            mock.patch.object(overlay.os.path, "realpath", return_value=target) as resolve,
+            mock.patch.object(overlay.os.path, "samefile", return_value=True),
+            mock.patch.object(overlay, "_query_autostart_task_definition", return_value=(self.current, None)),
+            mock.patch.object(overlay, "enable_autostart") as enable,
+        ):
+            self.assertTrue(overlay.is_autostart_enabled())
+            result = overlay.reconcile_autostart_security()
+        self.assertTrue(result.ok and result.enabled)
+        self.assertFalse(result.changed)
+        enable.assert_not_called()
+        resolve.assert_called_with(alias, strict=True)
+
+    def test_resolved_directory_never_relaxes_the_task_or_allows_mixed_paths(self):
+        alias = r"C:\Desktop links\HeatMap"
+        for change in (
+                dict(working_directory=alias), dict(arguments=self.current.arguments + " extra"),
+                dict(arguments=overlay._expected_autostart_action(alias)[1]),
+                dict(command=r"C:\Other\cmd.exe"), dict(enabled="false"), dict(trigger_enabled="false"),
+                dict(priority="7"), dict(run_level="HighestAvailable"), dict(total_action_count=2),
+                dict(principal_user_id="someone else"), dict(source="Other")):
+            with (
+                self.subTest(change=change),
+                mock.patch.object(overlay, "APP_DIR", alias),
+                mock.patch.object(overlay.os.path, "realpath", return_value=self.current.working_directory),
+                mock.patch.object(overlay.os.path, "samefile", return_value=True),
+            ):
+                self.assertNotEqual(overlay._classify_autostart_task(replace(self.current, **change), self.user),
+                                    overlay.AUTOSTART_SAFE_CURRENT)
+
+    def test_unverified_or_redirected_installation_cannot_relay(self):
+        for error, same in ((OSError("unavailable"), True), (None, False)):
+            with (
+                self.subTest(error=error, same=same),
+                mock.patch.object(overlay, "APP_DIR", r"C:\Desktop links\HeatMap"),
+                mock.patch.object(overlay.os.path, "realpath", return_value=self.current.working_directory,
+                                  side_effect=error),
+                mock.patch.object(overlay.os.path, "samefile", return_value=same),
+            ):
+                self.assertEqual(overlay._classify_autostart_task(self.current, self.user),
+                                 overlay.AUTOSTART_STALE_HEATMAP)
+        with mock.patch.object(overlay.os.path, "realpath", side_effect=AssertionError("unexpected lookup")):
+            self.assertEqual(overlay._classify_autostart_task(self.current, self.user),
+                             overlay.AUTOSTART_SAFE_CURRENT)
+
     def test_disabled_task_and_disabled_trigger_remain_untouched(self):
         for definition in (replace(self.old, enabled="false"), replace(self.old, trigger_enabled="false")):
             with self.subTest(definition=definition), mock.patch.object(overlay, "_query_autostart_task_definition", return_value=(definition, None)), mock.patch.object(overlay, "enable_autostart") as enable:

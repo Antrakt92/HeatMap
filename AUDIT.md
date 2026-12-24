@@ -102,6 +102,9 @@ submenu ordering and return to the desktop layer after leaving the menu.
   the widget within the work area without moving it unnecessarily.
 - Check closing during startup and while a dialog is open, then restart.
   Verify visibility and access to desktop icons.
+- On the next normal sign-in, confirm a single window when the installation
+  is also accessible through a directory junction. Automatic checks cover the
+  existing task, mismatched paths, changed permissions and disabled preferences.
 - Switch between Compact, Expand and Show details during a normal workload.
   Check that graphs reflect recent activity and leave gaps across sleep.
   Confirm that a restart restores the view and starts a fresh history.
