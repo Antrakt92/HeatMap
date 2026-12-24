@@ -118,13 +118,19 @@ class FanScopeTests(unittest.TestCase):
 class FanScopeNativeUiTests(TkTestCase):
     def test_late_fans_keep_numeric_order_without_mode_row(self):
         with layout_app() as app:
+            heading = app.activity.plots["case_rpm"].master
             for readings in ({4: 900}, {1: 900, 2: 900, 4: 0, 5: 900}):
                 app.sensor_data = sample(fans=[
                     dict(name=f"System Fan #{number}", id=str(number), rpm=rpm)
                     for number, rpm in readings.items()])
                 app.update_ui()
                 frames = [app.rows[f"case_fan_{number}"].master for number in sorted(readings)]
-                self.assertEqual(frames[0].master.pack_slaves(), frames)
+                self.assertEqual(frames[0].master.pack_slaves(), [heading, *frames])
+                app.activity.toggle("case_rpm")
+                detail = app.activity.details["case_rpm"]
+                self.assertEqual(frames[0].master.pack_slaves(), [heading, detail, *frames])
+                app.activity.toggle("case_rpm")
+                self.assertEqual(frames[0].master.pack_slaves(), [heading, *frames])
             self.assertNotIn("case_fan_control", app.rows)
 
     def test_controller_error_remains_visible_without_mode_row(self):

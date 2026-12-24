@@ -35,6 +35,7 @@ import psutil
 from windows_native import windows_only_mode
 from windows_telemetry import WindowsTelemetry
 from compact_view import CompactView
+from activity_charts import SectionCharts
 
 from thermal_policy import (ThermalAdvisor, gpu_delta, delta_severity, finite,
                             GPU_GAP_WARN_DELTA, GPU_GAP_CRITICAL_DELTA,
@@ -49,7 +50,7 @@ from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 
 
 # --- Paths ---
@@ -3157,6 +3158,15 @@ class OverlayApp:
             fg="#a7b5ff", bg="#16213e", anchor="w", width=1
         )
         title_label.pack(side="left", fill="x", expand=True)
+        title_width = tkfont.Font(root=title_label, font=title_label.cget("font")).measure(" HeatMap") + 4
+
+        def fit_title(event):
+            # Keep the button targets intact on a narrow high-DPI work area.
+            narrow = event.width < title_width
+            title_label.configure(text="HeatMap" if narrow else " HeatMap",
+                                  font=("Segoe UI", 8 if narrow else 9, "bold"))
+
+        title_label.bind("<Configure>", fit_title)
 
         close_btn = tk.Label(
             header, text="×", padx=5, font=("Segoe UI", 11, "bold"),
@@ -3200,22 +3210,26 @@ class OverlayApp:
         self.canvas.pack(side="left", fill="both", expand=True)
         self.content = tk.Frame(self.canvas, bg="#1a1a2e")
         self.compact_view = CompactView(self.canvas)
+        self.activity = SectionCharts(self.compact_view.history, self._fit_activity_chart)
         self._content_window = self.canvas.create_window(0, 0, anchor="nw")
         self._apply_view()
         self.footer = tk.Frame(self.root, bg="#1a1a2e")
         self.footer.pack(fill="x", padx=6, pady=(0, 4))
         self.root.bind("<MouseWheel>", self._scroll_content)
+        self.root.bind("<Button-3>", self.show_menu)
 
         self.rows = {}
         self.summary_labels = {}
+        self._reading_rows = []
+        self._wrapped_rows = {}
         self.groups = {}
         self.DISK_CLR = "#fdba74"
-        cpu = self._make_group("CPU", "#6ea8fe")
+        cpu = self._make_group("CPU", "#6ea8fe", "cpu_load")
         self._make_summary_row(cpu, "Load" if self._windows_only else "Package", "cpu")
         self._make_row("cpu_fan", "Fan 1", parent=cpu)
         self._make_row("cpu_optional_fan", "Fan 2", parent=cpu)
 
-        gpu = self._make_group("GPU", "#c084fc")
+        gpu = self._make_group("GPU", "#c084fc", "gpu_load")
         self._make_summary_row(gpu, "Load" if self._windows_only else "Core", "gpu")
         self._make_row("gpu_hotspot_temp", "Hotspot", parent=gpu)
         hotspot = self.rows["gpu_hotspot_temp"]
@@ -3232,7 +3246,7 @@ class OverlayApp:
             native_thermal.pack_forget()
             self._make_row("native_thermal", "Hottest", parent=native_thermal)
             self._make_row("native_thermal_range", "Range", parent=native_thermal)
-        cooling = self._make_group("CASE COOLING", "#a7f3d0")
+        cooling = self._make_group("CASE COOLING", "#a7f3d0", None if self._windows_only else "case_rpm")
         if self._windows_only:
             cooling.pack_forget()
             self.rows["cpu_temp"].pack_forget()
@@ -3247,11 +3261,17 @@ class OverlayApp:
 
         memory = tk.Frame(self.content, bg="#1a1a2e", padx=5)
         memory.pack(fill="x")
-        self._make_row("ram_gb", "RAM", parent=memory, label_fg="#67e8f9")
-        ram = self.rows["ram_gb"]
-        self.rows["ram_pct"] = tk.Label(ram.master, text="", font=("Segoe UI", 9),
-                                       fg="#888888", bg="#1a1a2e", anchor="e")
-        self.rows["ram_pct"].pack(side="right", before=ram, padx=(8, 0))
+        ram_row = tk.Frame(memory, bg="#1a1a2e")
+        ram_row.pack(fill="x", pady=1)
+        self.ram_figures = tk.Frame(ram_row, bg="#1a1a2e")
+        self.ram_figures.pack(side="right", anchor="e")
+        for key in ("ram_pct", "ram_gb"):
+            self.rows[key] = tk.Label(self.ram_figures, text="--", font=("Segoe UI", 9),
+                                      fg="#888888", bg="#1a1a2e", anchor="e")
+            self.rows[key].pack(side="right", padx=(8, 0) if key == "ram_pct" else 0)
+        ram_label = tk.Label(ram_row, text="RAM", font=("Segoe UI", 9), fg="#67e8f9", bg="#1a1a2e")
+        ram_label.pack(side="left")
+        self.activity.attach("ram_pct", ram_label, self.rows["ram_gb"], self.rows["ram_pct"])
         storage = tk.Frame(self.content, bg="#1a1a2e", padx=5)
         storage.pack(fill="x", pady=(4, 5))
         self.details_frame = tk.Frame(storage, bg="#1a1a2e")
@@ -3419,16 +3439,35 @@ class OverlayApp:
             self._save_config()
             self._set_menu_label("cpu_reference", self._cpu_reference_label())
 
-    def _make_group(self, title, color):
-        group = tk.LabelFrame(self.content, text=title, bg="#1a1a2e", fg=color,
+    def _make_group(self, title, color, metric=None):
+        group = tk.LabelFrame(self.content, text="" if metric else title, bg="#1a1a2e", fg=color,
                               font=("Segoe UI", 8, "bold"), relief="flat", bd=1, padx=4, pady=2)
         group.pack(fill="x", pady=(0, 5))
+        if metric:
+            row = tk.Frame(group, bg="#1a1a2e")
+            row.pack(fill="x")
+            label = tk.Label(row, text=title, font=group.cget("font"), fg=color,
+                             bg="#1a1a2e", anchor="w", padx=0, pady=0)
+            label.pack(side="left")
+            self.activity.attach(metric, label)
         self.groups[title] = group
         return group
+
+    def _fit_activity_chart(self, chart):
+        self._clamp_saved_position_to_visible_screen()
+        if chart is not None and self._content_overflow:
+            # Reveal the plot even if its header was the last visible row.
+            header = self.activity.plots[self.activity.expanded].master
+            top = header.winfo_rooty() - self.canvas.winfo_rooty()
+            bottom = chart.winfo_rooty() + chart.winfo_height() - self.canvas.winfo_rooty()
+            shift = min(0, top) or max(0, bottom - self.canvas.winfo_height())
+            if shift:
+                self.canvas.yview_moveto(self.canvas.yview()[0] + shift / self.content.winfo_height())
 
     def _make_summary_row(self, parent, label, prefix):
         row = tk.Frame(parent, bg="#1a1a2e")
         row.pack(fill="x", pady=1)
+        self._reading_rows.append(row)
         summary_label = tk.Label(row, text=label, font=("Segoe UI", 9), fg=parent.cget("fg"), bg="#1a1a2e", anchor="w")
         summary_label.pack(side="left")
         if hasattr(self, "summary_labels"):
@@ -3780,7 +3819,10 @@ class OverlayApp:
 
     def show_sensor_guide(self):
         meanings = (
-            "Compact graphs show one minute of CPU load, GPU load and RAM usage. Gaps mean missing samples.\n"
+            "Graphs show one minute of CPU load, GPU load and RAM usage. Gaps mean missing samples.\n"
+            "CASE COOLING shows average RPM across the visible SYS rows.\n"
+            "In Full view, click a heading or graph to expand it. Hover to inspect, click again to close.\n"
+            "Right-click anywhere on HeatMap for settings.\n"
             "Core: ordinary GPU temperature. Hotspot: hottest measured GPU point.\n"
             "Δ: Hotspot minus Core; a persistent large gap needs checking.\n"
             "Memory temp: video memory temperature. VRAM: capacity used.\n"
@@ -3992,6 +4034,37 @@ class OverlayApp:
             # update_idletasks() can drain an unbounded repaint queue under load.
             self._layout_after_id = self.root.after(10, self._advance_layout)
 
+    def _fit_reading_rows(self, width, ram_width):
+        # Let the RAM plot keep a usable target even with large Windows fonts.
+        figures = self.ram_figures
+        side = "bottom" if width < ram_width else "right"
+        if figures.pack_info()["side"] != side:
+            figures.pack_configure(side=side)
+        available = width - 10
+        for row in self._reading_rows:
+            if row not in self._wrapped_rows and row.winfo_reqwidth() <= available:
+                continue
+            # Only wrap rows that actually exceed the available group width.
+            label, *values = row.pack_slaves()
+            sizes = []
+            for value in values:
+                pad = value.pack_info()["padx"]
+                sizes.append(value.winfo_reqwidth() + (sum(pad) if isinstance(pad, tuple) else 2 * pad))
+            remaining = sum(sizes)
+            natural = remaining + label.winfo_reqwidth()
+            wrap = natural > available
+            if wrap != (row in self._wrapped_rows):
+                label.pack_configure(side="top" if wrap else "left", anchor="w")
+            if wrap:
+                self._wrapped_rows[row] = natural + 10
+            else:
+                self._wrapped_rows.pop(row, None)
+            for value, size in zip(values, sizes):
+                side = "top" if remaining > available else "right"
+                if value.pack_info()["side"] != side:
+                    value.pack_configure(side=side, anchor="e")
+                remaining -= size
+
     def _layout_steps(self):
         """Keep the header and health panel visible when metrics exceed the work area."""
         if not hasattr(self, "canvas"):
@@ -4026,6 +4099,9 @@ class OverlayApp:
             _wrap_detail_value(key, value, 260)
         yield
         preferred_width = max(240, content.preferred_width() if self.compact_enabled else content.winfo_reqwidth())
+        if not self.compact_enabled:
+            ram_width = self.activity.labels["ram_pct"].winfo_reqwidth() + self.ram_figures.winfo_reqwidth() + 56
+            preferred_width = max(preferred_width, ram_width, *self._wrapped_rows.values())
         # Text updates can reach nested Frame requested widths a geometry pass
         # later. Reserve numeric columns from their actual font measurements so
         # a long model and high DPI cannot clip capacity during that interval.
@@ -4059,6 +4135,8 @@ class OverlayApp:
             width = max(100, min(preferred_width, work_width - 12 - gutter))
             if self.compact_enabled:
                 self.compact_view.fit_width(width)
+            else:
+                self._fit_reading_rows(width, ram_width)
             for key, value in detail_values:
                 label_width = sum(child.winfo_reqwidth() for child in value.master.winfo_children() if child is not value)
                 wrap = max(20, min(260, width - label_width - 20))
@@ -4174,6 +4252,8 @@ class OverlayApp:
             label_fg = parent.cget("fg") if isinstance(parent, tk.LabelFrame) else "#cbd5e1"
         row = tk.Frame(parent, bg="#1a1a2e")
         row.pack(fill="x", pady=1)
+        if not key.startswith("detail_"):
+            self._reading_rows.append(row)
         tk.Label(
             row, text=label_text, font=("Segoe UI", 9),
             fg=label_fg, bg="#1a1a2e", width=max(6, len(label_text) + 1), anchor="w"
@@ -4601,6 +4681,8 @@ class OverlayApp:
         self.config["compact_enabled"] = self.compact_enabled
         if self.compact_enabled:
             self.compact_view.render(self.rows, time.monotonic())
+        else:
+            self.activity.render(time.monotonic())
         self._apply_view()
         self._update_view_menu()
         self._clamp_saved_position_to_visible_screen()
@@ -5709,6 +5791,7 @@ class OverlayApp:
             self._set_fan_reading("cpu_optional_fan", rpm, data.get("cpu_optional_fan_pct"),
                                   self.config.get("cpu_fan_reference_rpm"), data.get("cpu_optional_fan_id") in stalled_ids)
         case_sensors = {fan["name"]: fan for fan in data.get("fans", [])}
+        visible_fans = {}
         for number in range(1, 7):
             key = f"case_fan_{number}"
             if key not in self.rows:
@@ -5723,6 +5806,8 @@ class OverlayApp:
                                   if other in self._seen_case_fans), None)
                 self.rows[key].master.pack(fill="x", pady=1, **({"before": following} if following else {}))
                 self._seen_case_fans.add(number)
+            if number in getattr(self, "_seen_case_fans", ()):
+                visible_fans[number] = fan
             reference = self.config.get("case_fan_full_rpm", {}).get(fan["name"]) if fan else None
             self._set_fan_reading(key, rpm, fan.get("control_pct") if fan else None, reference,
                                   bool(fan and fan.get("id") in stalled_ids),
@@ -5751,7 +5836,7 @@ class OverlayApp:
         self._update_storage_rows(data.get("disks", []), volumes)
         self._service_fan_heartbeats()
 
-        self._update_details(data, sample_time)
+        self._update_details(data, sample_time, case_fans=visible_fans)
         self._service_fan_heartbeats()
         self._check_alerts(data)
 
@@ -5768,13 +5853,16 @@ class OverlayApp:
 
         self.root.after(2000, self.update_ui)
 
-    def _update_details(self, data, sample_time=None):
+    def _update_details(self, data, sample_time=None, *, case_fans=None):
         _update_peak_values(self.peaks, data)
         if hasattr(self, "compact_view"):
             now = time.monotonic()
-            self.compact_view.history.record(sample_time if sample_time is not None else now, data)
+            self.compact_view.history.record(sample_time if sample_time is not None else now, data,
+                                             case_fans=case_fans)
             if self.compact_enabled:
                 self.compact_view.render(self.rows, now)
+            else:
+                self.activity.render(now)
         for key, text in _detail_row_values(data, self.peaks).items():
             if key in self.rows:
                 self._service_fan_heartbeats()

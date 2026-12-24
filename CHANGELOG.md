@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.0 — 2026-12-24
+
+- See the last minute of CPU load, GPU load and RAM usage in the full view.
+  On x64, CASE COOLING also plots the average measured RPM of visible SYS
+  fans. Switching views keeps the history. Missing readings leave gaps.
+- Click a heading or graph to enlarge it. Move the pointer across the graph
+  to inspect a reading and its age. Click again to close it. Right-click
+  anywhere on the overlay to open settings.
+- Long readings wrap on narrow displays with large fonts. Opening a graph
+  near the bottom of the window scrolls it into view.
+
 ## 1.8.1 — 2026-12-24
 
 - Starting HeatMap through a Windows directory junction now recognizes
