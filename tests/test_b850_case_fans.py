@@ -253,7 +253,7 @@ class B850IntegrationTests(unittest.TestCase):
 
     def test_restart_recognizes_junction_alias_but_not_unrelated_script(self):
         with mock.patch.object(enable_case_fans.os.path, "samefile", return_value=True):
-            self.assertTrue(enable_case_fans.same_overlay_file("F:/GitHub/HeatMap/overlay.py", "C:/old/overlay.py"))
+            self.assertTrue(enable_case_fans.same_overlay_file("D:/Projects/HeatMap/overlay.py", "C:/old/overlay.py"))
         with mock.patch.object(enable_case_fans.os.path, "samefile", side_effect=FileNotFoundError):
             self.assertFalse(enable_case_fans.same_overlay_file("another-app.py", "C:/old/overlay.py"))
 

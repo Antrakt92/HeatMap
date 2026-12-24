@@ -41,6 +41,11 @@ system volume for testing. Compare capacity after ordinary file operations.
 Allow a storage refresh and check unknown or spanned mappings, hot-plug and
 multiple partitions without guessing identity from names.
 
+Automated tests cover expired volume rows before hardware initialization,
+independent RAM and volume peaks during a sensor outage, and ARM64 drive
+readings during a delayed counter refresh. Compare **Details → Free space**
+with Windows after an ordinary volume refresh on each backend.
+
 ## P2 - Sign-in, sleep and controller recovery
 
 - On x64 verify a normal sign-in with the existing `HWMonitorOverlay` task,
@@ -92,6 +97,9 @@ submenu ordering and return to the desktop layer after leaving the menu.
   the widget within the work area without moving it unnecessarily.
 - Check closing during startup and while a dialog is open, then restart.
   Verify visibility and access to desktop icons.
+- Switch between Compact, Expand and Show details during a normal workload.
+  Check that graphs reflect recent activity and leave gaps across sleep.
+  Confirm that a restart restores the view and starts a fresh history.
 
 ## P3 - Multi-monitor and mixed DPI
 
@@ -101,6 +109,9 @@ submenu ordering and return to the desktop layer after leaving the menu.
 - Verify that hovering at an outer edge leaves the widget on its own monitor.
   Disconnect and reconnect a display in normal, temporarily raised and Always
   on top modes. The window must remain accessible and save its new position.
+- Offscreen Tk tests cover expansion above a second work area and compact
+  graph placement at three scales. Repeat on stacked physical displays with
+  different scale settings and a taskbar along the seam.
 - Check wrapping, scrolling, menus and actual window order. Verify the title,
   close button and taskbar remain accessible. Exercise narrow layouts at 100%,
   150% and 200% with long warnings, missing readings, actual and estimated

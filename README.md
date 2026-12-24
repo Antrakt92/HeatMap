@@ -16,12 +16,20 @@
 </p>
 
 <p align="center">
-  <img src="docs/heatmap-overlay.png" alt="HeatMap desktop overlay showing CPU and GPU temperatures, fan speeds, RAM use and drive readings" width="367">
+  <img src="docs/heatmap-overlay.png" alt="HeatMap desktop overlay showing sample CPU and GPU temperatures, fan speeds, RAM use and drive readings" width="312">
 </p>
 
 Keep hardware readings on your desktop. HeatMap normally sits beneath
 application windows, with optional Always on top and edge-hover modes. Drag the
 title bar to position it; the app remembers its location.
+
+Choose **Compact** in the title bar to watch CPU, GPU and RAM usage over the
+last minute. The three graphs share a 0–100% scale. Warnings stay visible.
+Choose **Expand** to bring back the full readings.
+
+<p align="center">
+  <img src="docs/heatmap-compact.png" alt="Compact HeatMap with sample CPU, GPU and RAM usage graphs" width="312">
+</p>
 
 ## What it shows
 
@@ -40,7 +48,8 @@ describes the readings available on that backend.
 
 CPU, GPU and RAM readings update every two seconds; storage readings update
 approximately every 30 seconds. Missing or expired readings stay marked as
-unavailable. Use **Display → Details** for additional metrics and
+unavailable. Use **Display → Details** for free space per volume, session peaks
+and additional sensors. Use
 **Diagnostics → Copy diagnostics** for a technical report.
 
 ## Installation
@@ -71,6 +80,9 @@ sensors. Runtime and driver downloads are verified before use.
 |---|---|
 | Move the overlay | Drag the title bar |
 | Open settings | Click the gear button |
+| Switch between compact and full views | Compact / Expand in the title bar or Display → Compact |
+| See free space and session peaks | Display → Details or Show details |
+| Start measuring new peaks | Alerts & limits → Reset recorded peaks |
 | Keep it above windows | Display → Always on top |
 | Raise it temporarily | Display → Raise on edge |
 | Start with Windows | Display → Autostart (UAC on x64) |

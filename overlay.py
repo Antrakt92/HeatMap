@@ -34,6 +34,7 @@ import xml.etree.ElementTree as ET
 import psutil
 from windows_native import windows_only_mode
 from windows_telemetry import WindowsTelemetry
+from compact_view import CompactView
 
 from thermal_policy import (ThermalAdvisor, gpu_delta, delta_severity, finite,
                             GPU_GAP_WARN_DELTA, GPU_GAP_CRITICAL_DELTA,
@@ -47,7 +48,7 @@ from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.6.3"
+VERSION = "1.7.0"
 
 
 # --- Paths ---
@@ -404,6 +405,15 @@ def _clamp_overlay_to_monitor_areas(x, y, width, height, monitor_areas):
         work[2] - work[0],
         work[3] - work[1],
     )
+
+
+def _placement_monitor(x, y, width, height, monitor_areas):
+    # Expanding a short widget at a monitor seam must not move it to the
+    # screen below. A drag still chooses the monitor by largest overlap.
+    for area in monitor_areas:
+        if _rect_contains_point(area[1], x, y):
+            return area
+    return _select_monitor_for_window(x, y, width, height, monitor_areas)
 
 
 def _exposed_right_edge_monitor(x, y, monitor_areas, width=6):
@@ -1592,6 +1602,18 @@ def _fresh_volume_data(snapshot, now):
     return result
 
 
+def _native_volume_disks(volumes):
+    """Use one temperature per identified Windows disk, even with multiple partitions."""
+    disks = {}
+    for volume in volumes:
+        number = volume.get("disk_number")
+        temp = finite(volume.get("temp"), 1, 150)
+        if type(number) is int and volume.get("device_name") and temp is not None:
+            disks[number] = {"disk_number": number, "name": volume["device_name"],
+                             "temp": temp, "source": volume.get("temperature_source")}
+    return list(disks.values())
+
+
 def format_snapshot_age_banner(snapshot_time, volume_snapshot_time, now, pause_reason):
     """Pure sensor-inventory age banner for copy_diagnostics.
 
@@ -1615,7 +1637,10 @@ def format_snapshot_age_banner(snapshot_time, volume_snapshot_time, now, pause_r
 def _empty_peak_data():
     return {
         "cpu_temp": None,
+        "cpu_load": None,
         "gpu_temp": None,
+        "gpu_load": None,
+        "gpu_vram_pct": None,
         "gpu_temp_label": None,
         "gpu_hotspot_temp": None,
         "gpu_memory_temp": None,
@@ -2507,6 +2532,7 @@ def _format_gpu_temps(data):
 def _update_peak_values(peaks, data):
     for key, minimum, maximum in (
         ("cpu_temp", 1, 150), ("ram_pct", 0, 100),
+        ("cpu_load", 0, 100), ("gpu_load", 0, 100), ("gpu_vram_pct", 0, 100),
         ("gpu_hotspot_temp", 1, 150), ("gpu_memory_temp", 1, 150),
     ):
         value = finite(data.get(key), minimum, maximum)
@@ -2547,11 +2573,46 @@ def _format_peak_temps(peaks):
 
 def _format_peak_usage(peaks):
     parts = []
-    if peaks.get("ram_pct") is not None:
-        parts.append(f"RAM {peaks['ram_pct']}%")
-    if peaks.get("disk_used_pct") is not None:
-        parts.append(f"VOLUME {peaks['disk_used_pct']:g}%")
+    for key, label in (("cpu_load", "CPU"), ("gpu_load", "GPU"), ("gpu_vram_pct", "VRAM"),
+                       ("ram_pct", "RAM"), ("disk_used_pct", "VOLUME")):
+        if peaks.get(key) is not None:
+            parts.append(f"{label} {peaks[key]:g}%")
     return "  ".join(parts) if parts else "--"
+
+
+def _format_free_space(volumes):
+    parts = []
+    for volume in volumes:
+        total = finite(volume.get("total_bytes"), 1, 2**64 - 1)
+        if "total_bytes" in volume and total is None:
+            continue
+        free = finite(volume.get("free_bytes"), 0, total if total is not None else 2**64 - 1)
+        if free is not None:
+            amount = "<0.1" if 0 < free < 0.05 * 2**30 else f"{free / 2**30:.1f}"
+            parts.append(f"{volume['name']} {amount} GiB")
+    return "  ".join(parts) if parts else "--"
+
+
+def _wrap_detail_value(key, label, width):
+    """Keep each label with its reading when wrapping the two-space-separated lists."""
+    label.configure(wraplength=width)
+    if key not in ("detail_peak_temps", "detail_peak_usage", "detail_free_space"):
+        return
+    text = label.cget("text")
+    groups = text.replace("\n", "  ").split("  ")
+    if len(groups) < 2:
+        return
+    font = label.cget("font")
+    lines = [groups[0]]
+    for group in groups[1:]:
+        candidate = lines[-1] + "  " + group
+        if label.tk.call("font", "measure", font, candidate) <= width:
+            lines[-1] = candidate
+        else:
+            lines.append(group)
+    wrapped = "\n".join(lines)
+    if wrapped != text:
+        label.configure(text=wrapped)
 
 
 def _detail_row_values(data, peaks=None):
@@ -2566,6 +2627,7 @@ def _detail_row_values(data, peaks=None):
         "detail_gpu_temps": _format_gpu_temps(data),
         "detail_board_temps": _format_board_temps(data.get("motherboard_temps", [])),
         "detail_disk_life": _format_disk_life(data.get("disks", [])),
+        "detail_free_space": _format_free_space(data.get("volumes", [])),
         "detail_disk_sensors": "  ".join(
             f"{disk['name']}: " + ", ".join(f"{s['name']} {s['temp']}°C" for s in disk["temperatures"])
             for disk in data.get("disks", []) if disk.get("temperatures")
@@ -2716,7 +2778,9 @@ def _normalize_config(cfg, defaults):
             invalid_keys.append(key)
         else:
             normalized[key] = int(value)
-    for key in ("peek_enabled", "alerts_enabled", "details_enabled", "storage_temperatures_enabled", "case_fans_enabled", "case_fans_shared_enabled", "case_fans_b850_enabled", "gpu_fans_enabled"):
+    for key in ("peek_enabled", "alerts_enabled", "details_enabled", "compact_enabled",
+                "storage_temperatures_enabled", "case_fans_enabled", "case_fans_shared_enabled",
+                "case_fans_b850_enabled", "gpu_fans_enabled"):
         if key not in provided_keys:
             continue
         if not isinstance(normalized.get(key), bool):
@@ -3023,7 +3087,8 @@ class OverlayApp:
         # --- Alert system ---
         self.alerts_enabled = self.config.get("alerts_enabled", True)
         self.details_enabled = self.config.get("details_enabled", False)
-        self._last_alert_time = 0
+        self.compact_enabled = self.config.get("compact_enabled", False)
+        self._last_alert_time = None
         self._ALERT_COOLDOWN = 60  # seconds between repeated alerts
         self.peaks = _empty_peak_data()
         self.advisor = ThermalAdvisor()
@@ -3063,21 +3128,29 @@ class OverlayApp:
         header.pack(fill="x", padx=2, pady=(2, 0))
 
         title_label = tk.Label(
-            header, text="  HeatMap", font=("Segoe UI", 9, "bold"),
-            fg="#7c83ff", bg="#16213e", anchor="w"
+            header, text=" HeatMap", font=("Segoe UI", 9, "bold"),
+            fg="#a7b5ff", bg="#16213e", anchor="w", width=1
         )
         title_label.pack(side="left", fill="x", expand=True)
 
         close_btn = tk.Label(
-            header, text=" X ", font=("Segoe UI", 9, "bold"),
+            header, text="×", padx=5, font=("Segoe UI", 11, "bold"),
             fg="#f87171", bg="#16213e", cursor="hand2"
         )
         close_btn.pack(side="right")
         close_btn.bind("<Button-1>", lambda e: self.quit())
-        settings_btn = tk.Label(header, text="  ⚙  ", font=("Segoe UI", 11),
+        settings_btn = tk.Label(header, text="⚙", padx=5, font=("Segoe UI", 11),
                                 fg="#cbd5e1", bg="#16213e", cursor="hand2")
         settings_btn.pack(side="right")
         settings_btn.bind("<Button-1>", self.show_menu)
+        self.view_button = tk.Label(header, font=("Segoe UI", 8, "bold"), fg="#b5caff",
+                                    bg="#233458", cursor="hand2", padx=6)
+        self.view_button.pack(side="right", padx=(2, 0), pady=2)
+        self.view_button.bind("<Button-1>", lambda _event: self.toggle_compact())
+        for button, hover in ((close_btn, "#582538"), (settings_btn, "#29385e"),
+                              (self.view_button, "#354c7c")):
+            button.bind("<Enter>", lambda event, color=hover: event.widget.configure(bg=color))
+            button.bind("<Leave>", lambda event, color=button.cget("bg"): event.widget.configure(bg=color))
 
         header.bind("<Button-1>", self.start_drag)
         header.bind("<B1-Motion>", self.on_drag)
@@ -3101,7 +3174,9 @@ class OverlayApp:
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.content = tk.Frame(self.canvas, bg="#1a1a2e")
-        self._content_window = self.canvas.create_window(0, 0, window=self.content, anchor="nw")
+        self.compact_view = CompactView(self.canvas)
+        self._content_window = self.canvas.create_window(0, 0, anchor="nw")
+        self._apply_view()
         self.footer = tk.Frame(self.root, bg="#1a1a2e")
         self.footer.pack(fill="x", padx=6, pady=(0, 4))
         self.root.bind("<MouseWheel>", self._scroll_content)
@@ -3157,7 +3232,8 @@ class OverlayApp:
         self.details_frame = tk.Frame(storage, bg="#1a1a2e")
         self.details_frame.pack(fill="x")
         for key, label in (("detail_board_temps", "Board"), ("detail_disk_life", "SSD life"),
-                           ("detail_disk_sensors", "Disk sensors"), ("detail_peak_temps", "Peak temp"),
+                           ("detail_disk_sensors", "Disk sensors"), ("detail_free_space", "Free space"),
+                           ("detail_peak_temps", "Peak temp"),
                            ("detail_peak_usage", "Peak usage")):
             self._make_row(key, label, parent=self.details_frame,
                            label_fg=self.DISK_CLR if key.startswith("detail_disk_") else "#cbd5e1")
@@ -3203,7 +3279,9 @@ class OverlayApp:
             self.menu.add_cascade(label=title, menu=menus[title])
         self._add_menu_item("topmost", "Always on top: OFF", self.toggle_topmost, menus["Display"])
         self._add_menu_item("peek", "Raise on edge: " + ("ON" if self.peek_enabled else "OFF"), self.toggle_peek, menus["Display"])
-        self._add_menu_item("details", "Details: " + ("ON" if self.details_enabled else "OFF"), self.toggle_details, menus["Display"])
+        self._add_menu_item("compact", "", self.toggle_compact, menus["Display"])
+        self._add_menu_item("details", "", self.toggle_details, menus["Display"])
+        self._update_view_menu()
         autostart_enabled = None if autostart_result is None else autostart_result.enabled
         self._autostart_pending = autostart_result is None or (autostart_result.ok and autostart_enabled is None)
         self._autostart_warning = (autostart_result.message if autostart_result is not None and not autostart_result.ok else "")
@@ -3331,13 +3409,12 @@ class OverlayApp:
                 return False
             self._fit_content()
             self._flush_layout()
-        x, y = _clamp_overlay_to_monitor_areas(
-            self.config.get("x", 50),
-            self.config.get("y", 50),
-            self.root.winfo_width(),
-            self.root.winfo_height(),
-            _get_monitor_areas(),
-        )
+        x, y = self.config.get("x", 50), self.config.get("y", 50)
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        area = _placement_monitor(x, y, width, height, _get_monitor_areas())
+        if area is None:
+            return False
+        x, y = _clamp_overlay_to_monitor_areas(x, y, width, height, (area,))
         if (x, y) == (self.config.get("x", 50), self.config.get("y", 50)):
             return False
         self.config["x"] = x
@@ -3662,6 +3739,7 @@ class OverlayApp:
 
     def show_sensor_guide(self):
         meanings = (
+            "Compact graphs show one minute of CPU load, GPU load and RAM usage. Gaps mean missing samples.\n"
             "Core: ordinary GPU temperature. Hotspot: hottest measured GPU point.\n"
             "Δ: Hotspot minus Core; a persistent large gap needs checking.\n"
             "Memory temp: video memory temperature. VRAM: capacity used.\n"
@@ -3776,6 +3854,17 @@ class OverlayApp:
             "then run: python setup.py --hardware-smoke",
         )
 
+    def _apply_view(self):
+        view = self.compact_view if self.compact_enabled else self.content
+        self.canvas.itemconfigure(self._content_window, window=view)
+        self.canvas.yview_moveto(0)
+        self.view_button.configure(text="Expand" if self.compact_enabled else "Compact")
+
+    def _update_view_menu(self):
+        self._set_menu_label("compact", "Compact: " + ("ON" if self.compact_enabled else "OFF"))
+        self._set_menu_label("details", "Show details" if self.compact_enabled else
+                             "Details: " + ("ON" if self.details_enabled else "OFF"))
+
     def _apply_details_visibility(self):
         native = getattr(self, "groups", {}).get("THERMAL ZONES")
         if native is not None:
@@ -3821,6 +3910,12 @@ class OverlayApp:
         if getattr(self, '_ui_refresh_in_progress', False):
             self._request_layout()
             return
+        # A manual view change supersedes any partly measured sensor refresh.
+        if getattr(self, "_layout_iterator", None) is not None:
+            self.root.after_cancel(self._layout_after_id)
+            self._layout_after_id = None
+            self._layout_iterator.close()
+            self._layout_iterator = None
         for _ in self._layout_steps():
             self._flush_layout()
 
@@ -3876,22 +3971,24 @@ class OverlayApp:
             self.footer.pack_forget()
         yield
         areas = _get_monitor_areas()
-        area = _select_monitor_for_window(
+        area = _placement_monitor(
             self.config.get("x", 50), self.config.get("y", 50),
             self.root.winfo_width(), self.root.winfo_height(), areas)
         if area is None:
             return
         _monitor, work = area
         work_width, work_height = work[2] - work[0], work[3] - work[1]
-        detail_values = [value for key, value in self.rows.items() if key.startswith("detail_")]
-        for value in detail_values:
-            value.configure(wraplength=260)
+        content = self.compact_view if self.compact_enabled else self.content
+        detail_values = [] if self.compact_enabled or not self.details_enabled else [
+            (key, value) for key, value in self.rows.items() if key.startswith("detail_")]
+        for key, value in detail_values:
+            _wrap_detail_value(key, value, 260)
         yield
-        preferred_width = max(240, self.content.winfo_reqwidth())
+        preferred_width = max(240, content.preferred_width() if self.compact_enabled else content.winfo_reqwidth())
         # Text updates can reach nested Frame requested widths a geometry pass
         # later. Reserve numeric columns from their actual font measurements so
         # a long model and high DPI cannot clip capacity during that interval.
-        for key in getattr(self, "disk_labels", []):
+        for key in (() if self.compact_enabled else self.disk_labels):
             values = [self.rows.get(key + suffix) for suffix in ("", "_usage")]
             values = [value for value in values if isinstance(value, tk.Label) and value.winfo_manager()]
             if values:
@@ -3901,7 +3998,7 @@ class OverlayApp:
                     metric_font = tkfont.Font(root=value, font=value.cget("font"))
                     reserved += metric_font.measure(value.cget("text")) + 8
                 preferred_width = max(preferred_width, reserved)
-        for label in getattr(self, "summary_labels", {}).values():
+        for label in (() if self.compact_enabled else self.summary_labels.values()):
             if not isinstance(label, tk.Label):
                 continue
             visible = [child for child in label.master.winfo_children() if child.winfo_manager()]
@@ -3915,16 +4012,20 @@ class OverlayApp:
         available = max(40, work_height - self.header.winfo_reqheight() - footer_height - 12)
         # Wrapping can introduce overflow; the scrollbar then reduces row width.
         # Reserve that gutter on the second pass before measuring final height.
-        overflow = self.content.winfo_reqheight() > available
+        overflow = content.winfo_reqheight() > available
         for _ in range(2):
             gutter = self.scrollbar.winfo_reqwidth() if overflow else 0
             width = max(100, min(preferred_width, work_width - 12 - gutter))
-            for value in detail_values:
+            if self.compact_enabled:
+                self.compact_view.fit_width(width)
+            for key, value in detail_values:
                 label_width = sum(child.winfo_reqwidth() for child in value.master.winfo_children() if child is not value)
-                value.configure(wraplength=max(20, min(260, width - label_width - 20)))
+                wrap = max(20, min(260, width - label_width - 20))
+                if int(value.cget("wraplength")) != wrap:
+                    _wrap_detail_value(key, value, wrap)
             self.canvas.itemconfigure(self._content_window, width=width)
             yield
-            height = self.content.winfo_reqheight()
+            height = content.winfo_reqheight()
             overflow = height > available
         if overflow:
             self.scrollbar.pack(side="right", fill="y")
@@ -4454,16 +4555,26 @@ class OverlayApp:
             "Alerts: ON" if self.alerts_enabled else "Alerts: OFF"
         )
 
-    def toggle_details(self):
-        self.details_enabled = not self.details_enabled
-        self.config["details_enabled"] = self.details_enabled
+    def toggle_compact(self):
+        self.compact_enabled = not self.compact_enabled
+        self.config["compact_enabled"] = self.compact_enabled
+        if self.compact_enabled:
+            self.compact_view.render(self.rows, time.monotonic())
+        self._apply_view()
+        self._update_view_menu()
+        self._clamp_saved_position_to_visible_screen()
         self._save_config()
+
+    def toggle_details(self):
+        self.details_enabled = not self.details_enabled or getattr(self, "compact_enabled", False)
+        self.config["details_enabled"] = self.details_enabled
         self._apply_details_visibility()
-        self._fit_content()
-        self._clamp_saved_position_to_visible_screen(persist=True)
-        self._set_menu_label("details",
-            "Details: ON" if self.details_enabled else "Details: OFF"
-        )
+        if getattr(self, "compact_enabled", False):
+            self.toggle_compact()
+            return
+        self._set_menu_label("details", "Details: " + ("ON" if self.details_enabled else "OFF"))
+        self._clamp_saved_position_to_visible_screen()
+        self._save_config()
 
     def toggle_gpu_fans(self):
         if getattr(self, "_windows_only", False) is True:
@@ -4608,8 +4719,8 @@ class OverlayApp:
         """Play a warning beep if any value exceeds critical thresholds."""
         if not self.alerts_enabled:
             return
-        now = time.time()
-        if now - self._last_alert_time < self._ALERT_COOLDOWN:
+        now = time.monotonic()
+        if self._last_alert_time is not None and now - self._last_alert_time < self._ALERT_COOLDOWN:
             return
 
         alerts = []
@@ -4967,13 +5078,7 @@ class OverlayApp:
                     with self.lock:
                         volume_snapshot = getattr(self, "_volume_snapshot", None)
                     volumes = _fresh_volume_data(volume_snapshot, time.monotonic()) or {}
-                    disks = {}
-                    for volume in volumes.get("volumes", []):
-                        number = volume.get("disk_number")
-                        if type(number) is int and volume.get("device_name") and volume.get("temp") is not None:
-                            disks[number] = {"disk_number": number, "name": volume["device_name"],
-                                             "temp": volume["temp"], "source": volume.get("temperature_source")}
-                    data["disks"] = list(disks.values())
+                    data["disks"] = _native_volume_disks(volumes.get("volumes", []))
                 except Exception as exc:
                     log.warning("Windows monitoring sample failed", exc_info=True)
                     data = {"error": str(exc)}
@@ -5326,9 +5431,10 @@ class OverlayApp:
             sample_time = getattr(self, "_sensor_sample_time", None)
             volume_snapshot = getattr(self, "_volume_snapshot", None)
 
+        now = time.monotonic()
+        volumes = _fresh_volume_data(volume_snapshot, now)
         if not data:
-            volumes = _fresh_volume_data(volume_snapshot, time.monotonic())
-            if volumes is not None or any(getattr(self, key, {}).get("state") == "error"
+            if volume_snapshot is not None or any(getattr(self, key, {}).get("state") == "error"
                    for key in ("_case_fan_status", "_gpu_fan_status")):
                 self._show_sensor_error(text="--", color="#888888", volume_data=volumes)
             else:
@@ -5339,8 +5445,7 @@ class OverlayApp:
 
         if getattr(self, "_hardware_pause_reason", None):
             self._set_sensor_status(None)
-            self._show_sensor_error(text="--", color="#888888",
-                                    volume_data=_fresh_volume_data(volume_snapshot, time.monotonic()))
+            self._show_sensor_error(text="--", color="#888888", volume_data=volumes)
             fan_advice = _case_fan_advice(getattr(self, "_case_fan_status", {}))
             self._set_health_panel(([fan_advice] if fan_advice else []) + [self._hardware_pause_reason]
                                    + [finding.text for finding in getattr(self, 'thermal_findings', [])], 2)
@@ -5349,18 +5454,18 @@ class OverlayApp:
             self.root.after(2000, self.update_ui)
             return
 
-        if sample_time is not None and time.monotonic() - sample_time > SENSOR_STALE_SECONDS:
+        if sample_time is not None and (finite(sample_time, 0, 1e15) is None
+                                        or not 0 <= now - sample_time <= SENSOR_STALE_SECONDS):
             self._set_sensor_status(SENSOR_STATUS_STALE)
             # Stale hardware readings must not hide fresh volume capacity:
             # same volume_data path as the error branch below.
-            self._show_sensor_error(text="--", color="#888888",
-                                    volume_data=_fresh_volume_data(volume_snapshot, time.monotonic()))
+            self._show_sensor_error(text="--", color="#888888", volume_data=volumes)
             self.root.after(2000, self.update_ui)
             return
 
         if "error" in data:
             self._set_sensor_status(None)
-            self._show_sensor_error(volume_data=_fresh_volume_data(volume_snapshot, time.monotonic()))
+            self._show_sensor_error(volume_data=volumes)
             self.root.after(2000, self.update_ui)
             return
 
@@ -5394,10 +5499,12 @@ class OverlayApp:
                     self.rows[key].config(text="--", fg="#888888")
                 if "native_thermal_details" in self.rows:
                     self.rows["native_thermal_details"].config(text="ACPI thermal zones unavailable", fg="#888888")
-        # A slow native read may finish after the volume snapshot has expired.
-        volumes = _fresh_volume_data(volume_snapshot, time.monotonic()) or {}
+        volumes = volumes or {}
         data = dict(data, volumes=volumes.get("volumes", []),
                     volume_errors=volumes.get("volume_errors", []))
+        if getattr(self, "_windows_only", False) is True:
+            # The cached telemetry sample can predate a volume refresh or expiry.
+            data["disks"] = _native_volume_disks(data["volumes"])
         data = _gpu_activity_for_display(data, getattr(self, '_gpu_fan_status', {}))
         self._update_thermal_advice(data)
         self._service_fan_heartbeats()
@@ -5530,7 +5637,30 @@ class OverlayApp:
         self._update_storage_rows(data.get("disks", []), volumes)
         self._service_fan_heartbeats()
 
+        self._update_details(data, sample_time)
+        self._service_fan_heartbeats()
+        self._check_alerts(data)
+
+        if hasattr(self, "health_label"):
+            self._fit_content()
+            if getattr(self, '_ui_refresh_in_progress', False):
+                self.root.after(2000, self.update_ui)
+                return
+            self._flush_layout()
+            size = (self.root.winfo_reqwidth(), self.root.winfo_reqheight())
+            if size != getattr(self, "_thermal_layout_size", None):
+                self._thermal_layout_size = size
+                self._clamp_saved_position_to_visible_screen(persist=True)
+
+        self.root.after(2000, self.update_ui)
+
+    def _update_details(self, data, sample_time=None):
         _update_peak_values(self.peaks, data)
+        if hasattr(self, "compact_view"):
+            now = time.monotonic()
+            self.compact_view.history.record(sample_time if sample_time is not None else now, data)
+            if self.compact_enabled:
+                self.compact_view.render(self.rows, now)
         for key, text in _detail_row_values(data, self.peaks).items():
             if key in self.rows:
                 self._service_fan_heartbeats()
@@ -5548,23 +5678,6 @@ class OverlayApp:
                     text=text,
                     fg=color,
                 )
-
-        self._service_fan_heartbeats()
-        # Check critical thresholds and alert
-        self._check_alerts(data)
-
-        if hasattr(self, "health_label"):
-            self._fit_content()
-            if getattr(self, '_ui_refresh_in_progress', False):
-                self.root.after(2000, self.update_ui)
-                return
-            self._flush_layout()
-            size = (self.root.winfo_reqwidth(), self.root.winfo_reqheight())
-            if size != getattr(self, "_thermal_layout_size", None):
-                self._thermal_layout_size = size
-                self._clamp_saved_position_to_visible_screen(persist=True)
-
-        self.root.after(2000, self.update_ui)
 
     def _update_storage_rows(self, disks, volume_data):
         # Device temperature and filesystem capacity have different identities.
@@ -5622,6 +5735,8 @@ class OverlayApp:
         # One fresh Windows snapshot serves display, warnings and alerts; old
         # thermal data and the advisor's missing-sensor history stay excluded.
         independent = dict(volume_data or {})
+        if getattr(self, "_windows_only", False) is True:
+            independent["disks"] = _native_volume_disks(independent.get("volumes", []))
         memory_data = {}
         if "ram_gb" in self.rows and "ram_pct" in self.rows:
             try:
@@ -5648,17 +5763,8 @@ class OverlayApp:
             self._set_health_panel(messages, severity)
             if severity == 2 or getattr(self, "_gpu_fan_status", {}).get("state") == "error":
                 self._check_alerts(independent)
-        for child in list(self.disk_frame.winfo_children()):
-            self._service_fan_heartbeats()
-            child.destroy()
-        for key in list(self.disk_labels):
-            self.rows.pop(key, None)
-            self.rows.pop(key + "_usage", None)
-        self.disk_labels.clear()
-        self._last_disk_names = []
-
         for key, label in self.rows.items():
-            if key != "gpu_fan_control":
+            if key != "gpu_fan_control" and not key.startswith(("disk_", "detail_")):
                 self._service_fan_heartbeats()
                 label.config(text=text, fg=color)
         for label in getattr(self, "fan_percent_labels", {}).values():
@@ -5670,7 +5776,9 @@ class OverlayApp:
             self.rows["ram_gb"].config(
                 text=f"{memory_data['ram_used_gb']}/{memory_data['ram_total_gb']} GiB", fg=color)
             self.rows["ram_pct"].config(text=f"{percent}%", fg=color)
-        self._update_storage_rows([], volume_data)
+        self._update_storage_rows(independent.get("disks", []), volume_data)
+        if hasattr(self, "peaks"):
+            self._update_details(independent)
         self._fit_content()
         if hasattr(self, "canvas"):
             self._clamp_saved_position_to_visible_screen(persist=True)
