@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.0 — 2026-12-24
+
+- Choose **Compact** in the title bar for three rows with one-minute CPU,
+  GPU and RAM usage graphs. Warnings stay visible. **Expand** returns to
+  the full view with your previous Details setting.
+- **Display → Details** now shows free GiB per volume and peak CPU, GPU and
+  VRAM usage. Session peaks remain visible through sensor interruptions.
+  Fresh RAM and drive space readings still count towards those peaks.
+- Expanding the widget near a monitor boundary keeps it on the screen
+  where you placed it. Graphs move below the numbers on narrow screens.
+- Expired capacity readings disappear even during a slow startup. On ARM64,
+  drive temperatures, warnings and peaks now follow the latest volume
+  readings even when other Windows counters are delayed.
+- Changing the Windows clock no longer shortens or extends the one-minute
+  interval between sound alerts.
+
 ## 1.6.3 — 2026-12-12
 
 - HeatMap keeps the original settings file intact if it cannot read it or

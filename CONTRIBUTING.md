@@ -46,7 +46,7 @@ machine.
 
 | Location | Contents |
 |---|---|
-| `overlay.py` | Window, settings and sensor presentation |
+| `overlay.py`, `compact_view.py` | Window, settings, sensor presentation and one-minute usage graphs |
 | `run_as_admin.bat`, `launch.py`, `codex_detach.py` | Interpreter selection, backend routing and x64 task handoff |
 | `windows_native.py`, `windows_telemetry.py`, `windows_gpu.py`, `native_discovery.py` | ARM Windows monitoring and firmware discovery |
 | `volume_probe.py`, `storage_identity.py`, `storage_probe.py` | Bounded volume and device queries |

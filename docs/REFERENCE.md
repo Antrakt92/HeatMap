@@ -31,6 +31,7 @@ and drivers.
 CPU, GPU and RAM readings refresh every two seconds. Volume usage and drive
 temperatures refresh roughly every 30 seconds. A compact row such as
 `C: 980 PRO 500GB 36°C 78.2%` shows usage for that Windows volume.
+Use **Display → Details** to see free space in GiB for each volume.
 `Diagnostics → Copy diagnostics` includes detailed capacity.
 
 HeatMap pairs a volume with a temperature only when Windows identifies a single
@@ -74,8 +75,12 @@ peaks use neutral colors: their color does not establish that a component is saf
 On x64, the main GPU rows show `Core` (Core/Edge), `Hotspot` (junction),
 `Memory temp` (video memory temperature) and `VRAM` usage. A missing Core
 reading appears as `--`. Each temperature can trigger an alert independently.
-`Display → Details` shows separate Hotspot and memory peaks until
-`Alerts & limits → Reset recorded peaks` or a restart.
+`Display → Details` shows separate Hotspot and memory peaks. Peak usage
+includes the highest observed CPU load, GPU load, VRAM and RAM use, and
+the highest fullness percentage across volumes. Each peak can come from
+a different sample. Peaks stay visible during sensor interruptions, while
+live readings require fresh data. Use `Alerts & limits → Reset recorded peaks`
+or restart HeatMap to clear them.
 
 The thresholds below are built in. The menu lets you view them and toggle sound.
 
@@ -683,6 +688,8 @@ make the widget transparent.
 Drag the title bar to change position. On release, the window is constrained to
 the monitor's work area. When resized or when a monitor disconnects, its position
 is adjusted only as much as necessary to keep the widget and its controls accessible.
+Expanding the window keeps the monitor containing its top-left corner when that
+corner is inside the work area, even with another screen directly below.
 
 ## Controls
 
@@ -697,6 +704,7 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 |----------|-----|
 | Move | Hold and drag the title bar |
 | Settings | Click ⚙ in the title bar |
+| Compact view | Compact or Expand in the title bar, or Display → Compact |
 | Always on top | Display → Always on top |
 | Autostart | Display → Autostart |
 | Sound on/off | Alerts & limits → Alerts |
@@ -705,13 +713,25 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 | CPU fan percentage (x64) | Cooling → CPU fan % reference |
 | Controller status | Cooling → Cooling status and policy... |
 | Raise above windows when hovering at the edge | Display → Raise on edge |
-| Extended metrics | Display → Details |
+| Extended metrics | Display → Details, or Display → Show details from Compact |
 | Labels and thresholds explained | Alerts & limits → Colors, thresholds and sensor guide... |
 | Sensor diagnostics | Diagnostics → Copy diagnostics |
 | Prepare repair when PawnIO is missing (x64) | Diagnostics → Prepare verified PawnIO repair... or click `Driver: install PawnIO` when shown |
 | Log | Diagnostics → Open log file / Copy log path |
 | Reset peaks | Alerts & limits → Reset recorded peaks |
-| Close | ✕ button or Close HeatMap |
+| Close | × button or Close HeatMap |
+
+**Compact** shows CPU and GPU temperatures where available, used RAM in GiB
+and the current percentages. The graphs track CPU load, GPU load and RAM usage
+on a 0–100% scale over the last minute. The newest sample is on the right.
+Gaps indicate missing samples or a pause. On a narrow display the graphs
+move below the figures. HeatMap keeps this short history in memory while
+either view is open. Resetting peaks leaves the graphs intact.
+
+Compact keeps the status and warning panel, including warnings for hidden
+sensors. The view selection is saved with the other display preferences.
+**Expand** restores the previous Details setting. **Show details** opens the
+full view with Details enabled.
 
 The rotating log records startup version and process IDs, normal shutdown requests,
 process exits and unhandled main-thread errors. An abrupt external termination or

@@ -1656,7 +1656,10 @@ class OverlayHelperTests(unittest.TestCase):
 
         self.assertEqual(peaks, {
             "cpu_temp": 62,
+            "cpu_load": 10,
             "gpu_temp": 60,
+            "gpu_load": None,
+            "gpu_vram_pct": None,
             "gpu_temp_label": "CORE",
             "gpu_hotspot_temp": None,
             "gpu_memory_temp": None,
