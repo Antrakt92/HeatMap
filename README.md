@@ -16,16 +16,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/heatmap-overlay.png" alt="HeatMap desktop overlay showing sample CPU and GPU temperatures, fan speeds, RAM use and drive readings" width="312">
+  <img src="docs/heatmap-overlay.png" alt="HeatMap with sample CPU, GPU, case fan and RAM graphs beside the full readings" width="312">
 </p>
 
 Keep hardware readings on your desktop. HeatMap normally sits beneath
 application windows, with optional Always on top and edge-hover modes. Drag the
-title bar to position it; the app remembers its location.
+title bar to position it. The app remembers its location.
 
-Choose **Compact** in the title bar to watch CPU, GPU and RAM usage over the
-last minute. The three graphs share a 0–100% scale. Warnings stay visible.
-Choose **Expand** to bring back the full readings.
+Watch the last minute of CPU load, GPU load and RAM usage beside the readings.
+**CASE COOLING** shows the average speed of the visible SYS fans in RPM.
+Click a heading or graph to [open a larger graph](docs/heatmap-history.png).
+Move the pointer across it to see the value and how long ago it was measured.
+Click again to close it.
+
+Choose **Compact** in the title bar for just CPU, GPU and RAM. Warnings stay
+visible. **Expand** brings back the full readings with the same history.
 
 <p align="center">
   <img src="docs/heatmap-compact.png" alt="Compact HeatMap with sample CPU, GPU and RAM usage graphs" width="312">
@@ -79,7 +84,8 @@ sensors. Runtime and driver downloads are verified before use.
 | Action | Control |
 |---|---|
 | Move the overlay | Drag the title bar |
-| Open settings | Click the gear button |
+| Open settings | Click the gear button or right-click the overlay |
+| Inspect recent activity | Click a heading or graph in the full view and hover over the larger graph |
 | Switch between compact and full views | Compact / Expand in the title bar or Display → Compact |
 | See free space and session peaks | Display → Details or Show details |
 | Start measuring new peaks | Alerts & limits → Reset recorded peaks |

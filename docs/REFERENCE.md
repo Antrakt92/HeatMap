@@ -719,7 +719,8 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 | Action | How |
 |----------|-----|
 | Move | Hold and drag the title bar |
-| Settings | Click ⚙ in the title bar |
+| Settings | Click ⚙ in the title bar or right-click the overlay |
+| Inspect a graph | Click its heading or line in the full view, then move the pointer across the larger graph |
 | Compact view | Compact or Expand in the title bar, or Display → Compact |
 | Always on top | Display → Always on top |
 | Autostart | Display → Autostart |
@@ -737,12 +738,23 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 | Reset peaks | Alerts & limits → Reset recorded peaks |
 | Close | × button or Close HeatMap |
 
+**Activity graphs** track CPU load, GPU load and RAM usage from 0 to 100%
+over the last minute. The newest sample is on the right. On x64 the case
+graph uses the mean measured RPM of the visible SYS rows. Its vertical range
+adjusts to the speeds. A measured stop counts as zero. A missing reading,
+a change in the set of fans or a long pause breaks the line. HeatMap reuses
+the current readings and keeps this history in memory across view changes
+and peak resets. Restarting starts a new history.
+
+In the full view, click a heading or graph to see the range of values in
+that minute. Hover to inspect a sample. Click the larger graph to close it
+or select another heading to switch graphs. An expanded graph scrolls into
+view when space is limited. On narrow displays the RAM figures and long
+readings can move to a separate line.
+
 **Compact** shows CPU and GPU temperatures where available, used RAM in GiB
-and the current percentages. The graphs track CPU load, GPU load and RAM usage
-on a 0–100% scale over the last minute. The newest sample is on the right.
-Gaps indicate missing samples or a pause. On a narrow display the graphs
-move below the figures. HeatMap keeps this short history in memory while
-either view is open. Resetting peaks leaves the graphs intact.
+and the current percentages. On a narrow display its three graphs move below
+the figures.
 
 Compact keeps the status and warning panel, including warnings for hidden
 sensors. The view selection is saved with the other display preferences.
