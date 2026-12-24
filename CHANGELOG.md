@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 — 2026-12-24
+
+- Starting HeatMap through a Windows directory junction now recognizes
+  an existing startup task registered for the same installation. This
+  avoids an unnecessary task repair or a blocked launch. The launcher
+  and working directory must still match, and Windows still asks for
+  administrator consent on x64.
+
 ## 1.8.0 — 2026-12-24
 
 - HeatMap now rechecks fan control automatically when HWiNFO or CPU-Z

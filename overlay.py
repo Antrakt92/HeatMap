@@ -49,7 +49,7 @@ from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 
 
 # --- Paths ---
@@ -690,6 +690,26 @@ def _expected_autostart_action(app_dir=None, system_root=None):
     return command, arguments, app_dir
 
 
+def _matches_autostart_location(definition, arguments, directory):
+    """Keep the launcher and its working directory together through a local junction."""
+    if (definition.arguments == arguments and
+            _normalize_path_for_compare(definition.working_directory) == _normalize_path_for_compare(directory)):
+        return True
+    # Resolve only our installation. Never follow a path supplied by task XML.
+    if directory.startswith("\\\\") or "%" in directory:
+        return False
+    try:
+        target = os.path.realpath(directory, strict=True)
+        if target.startswith("\\\\") or "%" in target or target == directory:
+            return False
+        _, target_arguments, _ = _expected_autostart_action(target)
+        return (definition.arguments == target_arguments
+                and os.path.normcase(_strip_outer_quotes(definition.working_directory)) == os.path.normcase(target)
+                and os.path.samefile(directory, target))
+    except (OSError, ValueError):
+        return False
+
+
 def _windows_directory():
     buffer = ctypes.create_unicode_buffer(32768)
     length = kernel32.GetWindowsDirectoryW(buffer, len(buffer))
@@ -1034,9 +1054,7 @@ def _classify_autostart_task(
         and definition.exec_action_count == 1
         and definition.actions_context == "Author"
         and _normalize_path_for_compare(definition.command) == _normalize_path_for_compare(expected_command)
-        and definition.arguments == expected_arguments
-        and _normalize_path_for_compare(definition.working_directory)
-        == _normalize_path_for_compare(expected_working_directory)
+        and _matches_autostart_location(definition, expected_arguments, expected_working_directory)
     )
     if safe:
         return AUTOSTART_SAFE_CURRENT
