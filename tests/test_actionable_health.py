@@ -2,11 +2,50 @@
 from unittest import mock
 
 import overlay
+import hardware_access_guard
+from test_monitor_recovery import controller
 from test_thermal_advisor import sample
 from test_ui_layout import TkTestCase, layout_app
 
 
 class ActionableHealthTests(TkTestCase):
+    def test_both_fan_menus_and_one_notice_follow_verified_monitor_recovery(self):
+        names = ['hwinfo64.exe']
+        with mock.patch.object(hardware_access_guard, 'hardware_conflicts', return_value=names), layout_app() as app:
+            app.config.update(case_fans_enabled=True, gpu_fans_enabled=True, case_fans_b850_enabled=True)
+            app._monitor_access = hardware_access_guard.MonitorAccess()
+            app._case_monitor_coexistence = app._gpu_monitor_coexistence = False
+            app.fan_worker = controller(case=True, stopped=True)
+            app.gpu_fan_worker = controller(case=False, stopped=True)
+            app.sensor_data = dict(overlay._empty_sensor_data(), **sample())
+
+            def poll(now):
+                with mock.patch.object(overlay.time, 'monotonic', return_value=now):
+                    app._check_monitor_access()
+                    app._fan_resume_sample_time = app._sensor_sample_time = now
+                    app._update_ui_once()
+                return app.health_label.cget('text')
+
+            def menu_label(key):
+                menu, index = app._menu_idx[key]
+                return menu.entrycget(index, 'label')
+
+            message = poll(100)
+            self.assertEqual(message.count('HWiNFO'), 1)
+            self.assertIn('Automatic retry', message)
+            self.assertNotIn('OFF', message)
+            self.assertIn('PAUSED', menu_label('case_fans'))
+            self.assertIn('PAUSED', menu_label('gpu_fans'))
+            names.clear()
+            self.assertIn('15s', poll(102))
+            for now in range(104, 120, 2):
+                poll(now)
+            self.assertNotIn('paused', poll(120))
+            self.assertTrue(menu_label('case_fans').endswith('ON'))
+            self.assertTrue(menu_label('gpu_fans').endswith('ON'))
+            app.fan_worker.start.assert_called_once_with()
+            app.gpu_fan_worker.start.assert_called_once_with()
+
     def test_normal_waiting_does_not_warn_but_pending_restore_does(self):
         with layout_app() as app:
             app._gpu_fan_status = dict(state='checking', phase='waiting', reason='Waiting GPU')

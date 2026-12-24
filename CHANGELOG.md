@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0 — 2026-12-24
+
+- HeatMap now rechecks fan control automatically when HWiNFO or CPU-Z
+  closes, even if it was open at launch. Enabled modes can resume after
+  15 seconds of stable access, fresh temperatures and verified handback.
+- One notice shows which controls paused and why. A countdown starts when
+  the tool exits. The Cooling menu returns to **ON** after the wait.
+  Anything you switch off while waiting stays off.
+- Full sensor readings return when monitoring tools close. A competing
+  fan controller, changed GPU settings or an unconfirmed restoration still
+  prevents automatic takeover.
+
 ## 1.7.0 — 2026-12-24
 
 - Choose **Compact** in the title bar for three rows with one-minute CPU,

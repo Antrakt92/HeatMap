@@ -71,7 +71,6 @@ class StartupCleanupTests(TkTestCase):
             stack.enter_context(mock.patch.object(overlay, 'load_config_result', return_value=(config, None)))
             stack.enter_context(mock.patch.object(overlay, 'is_pawnio_driver_installed', return_value=True))
             stack.enter_context(mock.patch.object(overlay, 'require_hardware_access', return_value='full'))
-            stack.enter_context(mock.patch.object(overlay, '_gpu_control_available', return_value=True))
             stack.enter_context(mock.patch.object(overlay, '_retire_unsupported_case_fan_profile', return_value=False))
             stack.enter_context(mock.patch.object(overlay, '_retire_broken_shared_module', return_value=False))
             stack.enter_context(mock.patch.object(overlay, 'FanWorkerClient', return_value=case))

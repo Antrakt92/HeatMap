@@ -176,7 +176,7 @@ class OverlayRecoveryAuditTests(unittest.TestCase):
                 app._poll_fan_controller(attribute, setting)
             return wait(seconds)
 
-        def access(scope):
+        def access(scope, observed=None):
             if not started_at and scope == 'monitor':
                 started_at.append(app._stop_event.now)
                 raise HardwareAccessConflict('AtiSetup', kind='driver_change')

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import gpu_fans
+import hardware_access_guard
 import overlay
 from hardware_access_guard import HardwareAccessConflict
 import test_controller_recovery
@@ -100,6 +101,24 @@ class GpuStartupAccessRecoveryTests(unittest.TestCase):
             heartbeat.return_value.expired.return_value = False
             self.assertEqual(gpu_fans.worker(str(Path(directory) / 'gpu.json'), 7, 1), 1)
         self.assertNotIn('startup_access_blocked', reports[-1])
+
+    def test_hwinfo_after_open_publishes_verified_untouched_standby(self):
+        harness = test_gpu_fan_startup_audit.GpuStartupAuditTests()
+        names = []
+
+        def sample(*_):
+            names.append('hwinfo64.exe')
+            return test_gpu_fan_startup_audit.sample()
+
+        with mock.patch.object(hardware_access_guard, 'hardware_conflicts', return_value=names):
+            result, adapter, _, reports, journal = harness.run_worker(
+                sample, access_guard=lambda: hardware_access_guard.require_hardware_access('gpu_control'))
+        self.assertEqual(result, 1)
+        self.assertEqual(reports[-1]['stop_cause'], 'hardware_access_paused')
+        self.assertFalse(reports[-1]['control_attempted'])
+        self.assertTrue(gpu_fans.fan_common.fan_control_released(reports[-1]))
+        self.assertEqual(adapter.writes, [])
+        self.assertFalse(journal)
 
     def test_case_worker_cannot_use_gpu_startup_retry(self):
         app, worker, _ = self.blocked()

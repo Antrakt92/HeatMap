@@ -43,12 +43,13 @@ from thermal_policy import (ThermalAdvisor, gpu_delta, delta_severity, finite,
 from case_fans import FanWorkerClient, full_rpm_reference
 from fan_common import fan_control_released
 from gpu_fans import GpuWorkerClient, mode_text as gpu_fan_mode_text
-from hardware_access_guard import HardwareAccessConflict, RECOVERABLE_ACCESS_KINDS, require_hardware_access
+from hardware_access_guard import (HardwareAccessConflict, MonitorAccess, RECOVERABLE_ACCESS_KINDS,
+                                   require_hardware_access)
 from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 
 # --- Paths ---
@@ -58,13 +59,6 @@ LIB_MANIFEST_PATH = os.path.join(APP_DIR, "lib_manifest.json")
 CONFIG_PATH = os.path.join(APP_DIR, "overlay_config.json")
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
 _LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
-
-
-def _gpu_control_available():
-    try:
-        return require_hardware_access("gpu_control") == "full"
-    except HardwareAccessConflict:
-        return False
 
 
 def _get_log_path(env=None, app_dir=APP_DIR):
@@ -2417,6 +2411,27 @@ def _case_fan_mode(status):
     return {"off": "Firmware", "stopped": "Firmware", "checking": "Checking..."}.get(state, "ERROR")
 
 
+def _fan_pause_message(access, scope, now, sample_time, retry_seconds):
+    if access and scope in access.locked:
+        tools = ", ".join(sorted(access.locked[scope]))
+        return f"Check settings after {tools} and restart HeatMap"
+    if access and access.blocked(scope):
+        since = access.clear_since(scope)
+        if since is None:
+            names = sorted({"HWiNFO" if name.startswith("hwinfo") else "CPU-Z"
+                            for name in access.tools if name != "gcc.exe"})
+            if names:
+                verb = "closes" if len(names) == 1 else "close"
+                return f"Automatic retry when {' and '.join(names)} {verb}"
+            return "Waiting for a fresh access check"
+        retry_seconds = HARDWARE_ACCESS_CLEAR_SECONDS - (now - since)
+    if retry_seconds is not None and retry_seconds > 0:
+        return f"Checking access. Automatic retry in {math.ceil(retry_seconds)}s"
+    if sample_time is None or not 0 <= now - sample_time <= SENSOR_STALE_SECONDS:
+        return "Waiting for fresh readings. Automatic retry"
+    return "Checking access for automatic retry"
+
+
 def _case_fan_owner(status, name):
     """Compact ownership, independent of measured duty or historical RPM limits."""
     def header(value):
@@ -3056,14 +3071,6 @@ class OverlayApp:
                               else "unsupported case-fan profile")
                     log.warning("Retired %s; previous config: %s", reason, backup)
             self._config_status = STATUS_CONFIG_ADJUSTED
-        try:
-            self._monitor_coexistence = (False if self._windows_only else
-                                         require_hardware_access("monitor") == "shared")
-        except HardwareAccessConflict:
-            self._monitor_coexistence = False
-        self._gpu_monitor_coexistence = self._windows_only or not _gpu_control_available()
-        self._case_monitor_coexistence = (self._gpu_monitor_coexistence
-            if self.config.get("case_fans_b850_enabled") else self._monitor_coexistence)
         self._driver_status = (
             SENSOR_STATUS_DRIVER_MISSING
             if not self._windows_only and not is_pawnio_driver_installed()
@@ -3321,10 +3328,7 @@ class OverlayApp:
 
         # Publish the fan process before the sensor owner can request its stop.
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
-        if self.config.get("case_fans_enabled", False) and not self._fan_control_paused("fan_worker"):
-            self.fan_worker.start()
-        if self.config.get("gpu_fans_enabled", False) and not self._gpu_monitor_coexistence:
-            self.gpu_fan_worker.start()
+        self._start_enabled_fan_workers()
 
         # --- Start sensor thread ---
         self.sensor_thread = threading.Thread(target=self.sensor_loop, daemon=True)
@@ -3336,6 +3340,24 @@ class OverlayApp:
 
         # --- Start UI update loop ---
         self.update_ui()
+
+    def _start_enabled_fan_workers(self):
+        self._fan_deferred_starts = set()
+        if getattr(self, "_windows_only", False):
+            return
+        try:
+            self._check_monitor_access(starting=True)
+        except HardwareAccessConflict as exc:
+            # Pass even a short-lived startup conflict to the sensor owner.
+            self._startup_hardware_pause = exc
+        for attribute, setting in (("fan_worker", "case_fans_enabled"),
+                                   ("gpu_fan_worker", "gpu_fans_enabled")):
+            if not self.config.get(setting):
+                continue
+            if getattr(self, "_hardware_pause_reason", None) or self._fan_control_paused(attribute):
+                self._fan_deferred_starts.add(attribute)
+            else:
+                getattr(self, attribute).start()
 
     def _new_menu(self, parent):
         return tk.Menu(parent, tearoff=0, bg="#1a1a2e", fg="#cbd5e1", activebackground="#2a2a4e",
@@ -3665,6 +3687,7 @@ class OverlayApp:
             if not self.running or not dialog.winfo_exists():
                 return
             status = getattr(self, "_case_fan_status", {})
+            gpu_status = getattr(self, "_gpu_fan_status", {})
             ownership = {number: _case_fan_owner(status, f"System Fan #{number}") for number in range(1, 7)}
             owner_names = lambda owner: ", ".join(f"SYS {number}" for number, value in ownership.items() if value == owner) or "None"
             shared_note = (
@@ -3699,7 +3722,7 @@ class OverlayApp:
                 f"Mode: {_case_fan_mode(status)}\n"
                 f"Target: {status.get('demand_pct', '--')}%   Command: {status.get('command_pct', '--')}%\n"
                 f"Base curve: {status.get('thermal_demand_pct', '--')}%   With assistance: {status.get('policy_demand_pct', '--')}%\n"
-                f"Reason: {status.get('reason', 'Automatic control is off')}\n"
+                f"Reason: {status.get('pause_message') or status.get('reason', 'Automatic control is off')}\n"
                 f"HeatMap: {owner_names('')}\n"
                 f"Firmware: {'CPU / CPU OPT / SYS4' if b850 else owner_names('FW')}\n"
                 f"Ownership unconfirmed: {owner_names('?')}\n\n"
@@ -3709,8 +3732,8 @@ class OverlayApp:
                 + shared_note +
                 ("Unused SYS6 is held at 100% while the shared controller is owned.\n" if status.get('unused_channels') else "") +
                 "CPU fans remain with firmware. GPU fan control has its own switch.\n\n"
-                f"GPU cooling: {getattr(self, '_gpu_fan_status', {}).get('state', 'off')}\n"
-                f"GPU reason: {getattr(self, '_gpu_fan_status', {}).get('reason', 'Driver curve')}\n"
+                f"GPU cooling: {gpu_status.get('state', 'off')}\n"
+                f"GPU reason: {gpu_status.get('pause_message') or gpu_status.get('reason', 'Driver curve')}\n"
                 "GPU: highest Core / Hotspot / Memory speed demand wins.\n"
                 "100% at Core 75°C, Hotspot 90°C or Memory 90°C; minimum 30%.\n"
                 "GPU targets: Core 60°C; Hotspot and Memory 80°C, with tolerance.\n"
@@ -4598,6 +4621,7 @@ class OverlayApp:
         else:
             with self.lock:
                 getattr(self, "_fan_pause_stops", {}).pop("gpu_fan_worker", None)
+                getattr(self, "_fan_deferred_starts", set()).discard("gpu_fan_worker")
                 self.gpu_fan_worker.stop()
         self.config["gpu_fans_enabled"] = enabled
         self._save_config()
@@ -4633,6 +4657,7 @@ class OverlayApp:
         else:
             with self.lock:
                 getattr(self, "_fan_pause_stops", {}).pop("fan_worker", None)
+                getattr(self, "_fan_deferred_starts", set()).discard("fan_worker")
                 self.fan_worker.stop()
         self.config["case_fans_enabled"] = enabled
         self._save_config()
@@ -4669,7 +4694,15 @@ class OverlayApp:
         elif missing:
             messages.append("Unavailable: " + ", ".join(missing))
             severity = max(severity, 1)
-        if (self._fan_control_paused("fan_worker")
+        pauses = {}
+        for label, setting, current in (("Case", "case_fans_enabled", status),
+                                        ("GPU", "gpu_fans_enabled", getattr(self, "_gpu_fan_status", {}))):
+            if self.config.get(setting) and current.get("pause_message"):
+                pauses.setdefault(current["pause_message"], []).append(label)
+        for note, names in pauses.items():
+            messages.append(f"{' and '.join(names)} fans paused. {note}")
+            severity = max(severity, 1)
+        if (not status.get("pause_message") and self._fan_control_paused("fan_worker")
                 and self.config.get("case_fans_enabled", False)):
             messages.append("Other monitor running: automatic case fan control paused")
             severity = max(severity, 1)
@@ -4812,6 +4845,58 @@ class OverlayApp:
             if self.running:
                 self.menu.grab_release()
 
+    def _remember_fan_stop(self, attribute):
+        """Only a live owner with an open pipe can be stopped by this request."""
+        process = getattr(getattr(self, attribute, None), "process", None)
+        if (process is not None and process.poll() is None
+                and process.stdin is not None and not process.stdin.closed):
+            if not hasattr(self, "_fan_pause_stops"):
+                self._fan_pause_stops = {}
+            self._fan_pause_stops[attribute] = process
+
+    def _check_monitor_access(self, *, starting=False):
+        """Apply one process scan to the reader and both owners before reading."""
+        if not hasattr(self, "_monitor_access"):
+            self._monitor_access = MonitorAccess()
+        access = self._monitor_access
+        tools = []
+        try:
+            mode = require_hardware_access("monitor", tools)
+        except HardwareAccessConflict as exc:
+            # An installer may be present alongside an actual competing owner.
+            # Retain that lockout, but never count a failed scan as clear.
+            with self.lock:
+                self._hardware_pause_reason = "Sensors paused: " + str(exc)
+                self._fan_resume_sample_time = None
+                access.observe(tools, time.monotonic(), HARDWARE_ACCESS_CLEAR_SECONDS, interrupted=True)
+            raise
+        if mode == "shared" and not tools:
+            tools.append("unknown monitor")  # No evidence for a safe retry.
+        with self.lock:
+            access.observe(tools, time.monotonic(), HARDWARE_ACCESS_CLEAR_SECONDS)
+            shared = access.blocked("monitor")
+            gpu = access.blocked("gpu_control")
+            b850 = getattr(self, "config", {}).get("case_fans_b850_enabled")
+            case = access.blocked("independent_case_control" if b850 else "control")
+            reader_changed = shared != getattr(self, "_monitor_coexistence", False)
+            old_gpu = getattr(self, "_gpu_monitor_coexistence", False)
+            old_case = getattr(self, "_case_monitor_coexistence", False)
+            if (gpu, case) != (old_gpu, old_case):
+                self._fan_resume_sample_time = None
+            self._monitor_coexistence = shared
+            self._gpu_monitor_coexistence = gpu
+            self._case_monitor_coexistence = case
+            stop = not starting and not getattr(self, "_hardware_pause_reason", None) and (
+                (gpu and not old_gpu) or (case and not old_case))
+            if stop:
+                if gpu:
+                    self._remember_fan_stop("gpu_fan_worker")
+                if case:
+                    self._remember_fan_stop("fan_worker")
+        if stop:
+            self._stop_fan_workers_for_monitor()
+        return reader_changed
+
     def _record_hardware_pause(self, conflict):
         reason = "Sensors paused: " + str(conflict)
         kind = getattr(conflict, "kind", None)
@@ -4822,14 +4907,8 @@ class OverlayApp:
             }
             self._fan_resume_sample_time = None
             if kind in RECOVERABLE_ACCESS_KINDS:
-                if not hasattr(self, "_fan_pause_stops"):
-                    self._fan_pause_stops = {}
                 for attribute in ("fan_worker", "gpu_fan_worker"):
-                    process = getattr(getattr(self, attribute, None), "process", None)
-                    # A closed pipe belongs to an earlier stop (e.g. a menu toggle).
-                    if (process is not None and process.poll() is None
-                            and process.stdin is not None and not process.stdin.closed):
-                        self._fan_pause_stops[attribute] = process
+                    self._remember_fan_stop(attribute)
             else:
                 self._fan_pause_stops = {}
         log.warning("Sensors paused (%s): %s", kind or "unclassified", conflict)
@@ -4838,9 +4917,10 @@ class OverlayApp:
     def _wait_for_hardware_recovery(self):
         """Require continuous verified access and completed controller handback."""
         clear_since = None
+        previous_check = None
         while self.running and not self._stop_event.is_set():
             try:
-                require_hardware_access("monitor")
+                self._check_monitor_access()
             except HardwareAccessConflict as exc:
                 clear_since = None
                 with self.lock:
@@ -4849,8 +4929,9 @@ class OverlayApp:
                     return False
             else:
                 now = time.monotonic()
-                if clear_since is None:
+                if clear_since is None or not 0 <= now - previous_check <= 5:
                     clear_since = now
+                previous_check = now
                 if now - clear_since >= HARDWARE_ACCESS_CLEAR_SECONDS:
                     for attribute in ("fan_worker", "gpu_fan_worker"):
                         worker = getattr(self, attribute, None)
@@ -4893,24 +4974,13 @@ class OverlayApp:
             while self.running and not self._stop_event.is_set():
                 try:
                     while self.running and not self._stop_event.is_set():
-                        access_mode = require_hardware_access("monitor")
-                        if getattr(self, "config", {}).get("case_fans_b850_enabled") and not getattr(self, "_case_monitor_coexistence", False):
-                            try:
-                                require_hardware_access("independent_case_control")
-                            except HardwareAccessConflict:
-                                self._case_monitor_coexistence = True
-                                self._gpu_monitor_coexistence = not _gpu_control_available()
-                                self._stop_fan_workers_for_monitor()
-                        if access_mode == "shared" and not getattr(self, "_monitor_coexistence", False):
-                            # Hand back affected owners; GCC alone permits independent ADLX control.
-                            self._monitor_coexistence = True
-                            if not getattr(self, "_gpu_monitor_coexistence", True):
-                                self._gpu_monitor_coexistence = not _gpu_control_available()
-                            self._stop_fan_workers_for_monitor()
+                        if getattr(self, "_startup_hardware_pause", None):
+                            initial = self._startup_hardware_pause
+                            self._startup_hardware_pause = None
+                            raise initial
+                        if self._check_monitor_access():
                             needs_reinit = computer is not None
                             next_init_retry = 0
-                        if getattr(self, "_monitor_coexistence", False):
-                            access_mode = "shared"  # Stay restricted until restart, even if the other tool exits.
                         with self.lock:
                             snapshot = getattr(self, '_volume_snapshot', None)
                         volume_data = _fresh_volume_data(snapshot, time.monotonic()) or {'volumes': [], 'volume_errors': []}
@@ -4932,7 +5002,7 @@ class OverlayApp:
                             options = ({} if not getattr(self, "_isolated_storage", False)
                                        and getattr(self, "config", {}).get("storage_temperatures_enabled", True)
                                        else {"storage_enabled": False})
-                            if access_mode == "shared":
+                            if self._monitor_coexistence:
                                 computer = init_hardware_monitor(coexistence=True, **options)
                             else:
                                 try:
@@ -4941,7 +5011,8 @@ class OverlayApp:
                                     # A monitor can start between this poll and Open's
                                     # stricter guard. Re-enter the loop for fan handback
                                     # and shared initialization instead of latching off.
-                                    if require_hardware_access("monitor") == "shared":
+                                    self._check_monitor_access()
+                                    if self._monitor_coexistence:
                                         continue
                                     raise
                             now = time.monotonic()
@@ -4986,12 +5057,14 @@ class OverlayApp:
                                 data[SENSOR_STATUS_KEY] = SENSOR_STATUS_WARMING_UP
                             elif computer is not None and not warmup and data.get("cpu_temp") is None:
                                 data[SENSOR_STATUS_KEY] = SENSOR_STATUS_CPU_UNAVAILABLE
+                            native_sample = (computer is not None and "error" not in data
+                                             and not data.get(SENSOR_REINIT_KEY)
+                                             and any(finite(data.get(key), 1, 150) is not None for key in
+                                                     ("cpu_temp", "gpu_core_temp", "gpu_hotspot_temp", "gpu_memory_temp")))
                             with self.lock:
                                 self.sensor_data = data
                                 self._sensor_sample_time = time.monotonic()
-                                self._fan_resume_sample_time = (
-                                    self._sensor_sample_time if computer is not None
-                                    and "error" not in data and not data.get(SENSOR_REINIT_KEY) else None)
+                                self._fan_resume_sample_time = self._sensor_sample_time if native_sample else None
                             try:
                                 self._cache_sensor_diagnostics(computer, data)
                             except Exception as exc:
@@ -5249,15 +5322,20 @@ class OverlayApp:
         with self.lock:
             pause_stops = getattr(self, "_fan_pause_stops", {})
             paused_process = pause_stops.get(attribute)
-            pause_retry = (paused_process is not None and paused_process is worker.process
-                           and status.get("state") == "stopped" and fan_control_released(status))
+            deferred = (attribute in getattr(self, "_fan_deferred_starts", ())
+                        and worker.process is None and status.get("state") == "off")
+            released = (fan_control_released(status)
+                        and worker.process is not None and worker.process.poll() is not None)
             # A worker can detect a short installer run before the sensor thread
             # notices it, so this path verifies its own uninterrupted clear interval.
-            worker_first = (status.get("state") == "error"
-                            and status.get("stop_cause") == "hardware_access_paused"
-                            and worker.process is not recovery.get("resumed_process"))
+            typed_pause = (status.get("state") == "error"
+                           and status.get("stop_cause") == "hardware_access_paused"
+                           and worker.process is not recovery.get("resumed_process"))
+            pause_retry = (released and paused_process is worker.process
+                           and (status.get("state") == "stopped" or typed_pause))
+            worker_first = released and typed_pause and not pause_retry
             sample_time = getattr(self, "_fan_resume_sample_time", None)
-            pause_ready = ((pause_retry or worker_first) and sample_time is not None
+            pause_ready = ((deferred or pause_retry or worker_first) and sample_time is not None
                            and 0 <= now - sample_time <= SENSOR_STALE_SECONDS)
             feedback_retry = (
                 attribute == "fan_worker"
@@ -5278,17 +5356,22 @@ class OverlayApp:
                 and not self._fan_control_paused(attribute)
                 and (pause_ready or (status.get("state") == "error"
                      and (feedback_retry or status.get("stop_cause") == "heartbeat_expired" or startup_blocked)))
-                and fan_control_released(status)
+                and (released or deferred)
                 and (pause_ready or feedback_retry or recovery["attempts"] == 0)
-                and worker.process is not None and worker.process.poll() is not None
             )
-            if eligible and (startup_blocked or worker_first):
-                try:
-                    scope = ("gpu_control" if attribute == "gpu_fan_worker" else
-                             "independent_case_control" if worker.b850 is True else "control")
-                    require_hardware_access(scope)
-                except HardwareAccessConflict:
-                    eligible = False
+            access = getattr(self, "_monitor_access", None)
+            scope = ("gpu_control" if attribute == "gpu_fan_worker" else
+                     "independent_case_control" if worker.b850 is True else "control")
+            if eligible and (startup_blocked or worker_first or pause_ready):
+                if access is not None:
+                    # The sensor owner already inspected all scopes in one scan.
+                    eligible = access.recent(now) and not access.blocked(scope)
+                elif startup_blocked or worker_first:
+                    try:
+                        require_hardware_access(scope)
+                    except HardwareAccessConflict:
+                        eligible = False
+            remaining = None
             if eligible:
                 previous_poll = recovery.get("last_poll")
                 if (worker.process is not recovery.get("checked_process")
@@ -5303,8 +5386,10 @@ class OverlayApp:
                                "feedback_attempts" if feedback_retry else "attempts")
                     recovery[counter] = recovery.get(counter, 0) + 1
                     recovery["previous_stop"] = dict(status)
-                    if worker_first:
+                    if typed_pause:
                         recovery["resumed_process"] = worker.process
+                    if deferred:
+                        self._fan_deferred_starts.discard(attribute)
                     recovery.pop("responsive_since", None)
                     recovery.pop("last_poll", None)
                     recovery.pop("checked_process", None)
@@ -5318,15 +5403,16 @@ class OverlayApp:
                                 attribute, status.get("reason"))
                     worker.start()  # GPU recovery must not accept external settings.
                     status = {"state": "checking", "reason": restart_reason}
-                elif worker_first:
-                    status = dict(status, state="checking",
-                                  display_reason="Waiting for hardware access to stay clear")
                 elif feedback_retry:
                     status = dict(status, retry_seconds=math.ceil(remaining))
             else:
                 recovery.pop("last_poll", None)
                 recovery.pop("responsive_since", None)
                 recovery.pop("checked_process", None)
+            if (self.config.get(setting) and (deferred or pause_retry or worker_first)
+                    and status.get("state") != "checking"):
+                message = _fan_pause_message(access, scope, now, sample_time, remaining if worker_first else None)
+                status = dict(status, state="off" if deferred else "stopped", pause_message=message)
         if "previous_stop" in recovery:
             status = dict(status, recovery_attempts=(recovery["attempts"] + recovery.get("feedback_attempts", 0)
                                                      + recovery.get("pause_attempts", 0)),
@@ -5336,7 +5422,7 @@ class OverlayApp:
             # errors visible unless rollback is positively confirmed (or no
             # command was sent), including pending GPU recovery/conflicts.
             safe_pause = (
-                (pause_retry or getattr(self, "_hardware_pause_reason", None)
+                (pause_retry or worker_first or getattr(self, "_hardware_pause_reason", None)
                  or self._fan_control_paused(attribute))
                 and fan_control_released(status)
             )
@@ -5403,8 +5489,18 @@ class OverlayApp:
         if failure is not None:
             raise failure
 
-        if self._fan_control_paused("gpu_fan_worker") and self.config.get("gpu_fans_enabled", False):
-            self._set_menu_label("gpu_fans", "Automatic GPU fans: PAUSED (other monitor)")
+        for key, label, status_key in (("gpu_fans", "GPU", "_gpu_fan_status"),
+                                       ("case_fans", "case", "_case_fan_status")):
+            if key not in getattr(self, "_menu_idx", {}):
+                continue
+            enabled = self.config.get(key + "_enabled", False)
+            paused = enabled and getattr(self, status_key, {}).get("pause_message")
+            value = "PAUSED" if paused else "ON" if enabled else "OFF"
+            if not hasattr(self, "_fan_menu_states"):
+                self._fan_menu_states = {}
+            if self._fan_menu_states.get(key) != value:
+                self._set_menu_label(key, f"Automatic {label} fans: {value}")
+                self._fan_menu_states[key] = value
 
         if hasattr(self, "gpu_fan_worker"):
             status = self._gpu_fan_status
@@ -5789,7 +5885,8 @@ class OverlayApp:
                            getattr(self, "_monitor_coexistence", False))
         if getattr(self, "config", {}).get("case_fans_b850_enabled"):
             return getattr(self, "_case_monitor_coexistence", True)
-        return getattr(self, "_monitor_coexistence", False)
+        return (getattr(self, "_monitor_coexistence", False)
+                or getattr(self, "_case_monitor_coexistence", False))
 
     def _stop_fan_workers(self, *, keep_gpu=False, keep_case=False):
         for label, attribute in (("GPU", "gpu_fan_worker"), ("Case", "fan_worker")):
@@ -5829,16 +5926,17 @@ class OverlayApp:
                     "Another monitoring tool started while fan restoration is still pending; restart Windows before monitoring"
                 ) from exc
             status = worker.poll()
-            safe = (status.get("state") in ("stopped", "error")
-                    and status.get("restore_errors") == []
-                    and not status.get("recovery_pending")
-                    and not status.get("settings_conflict")
-                    and (status.get("restore_confirmed") is True
-                         or status.get("control_attempted") is False))
-            if not safe:
+            if not fan_control_released(status):
                 raise HardwareAccessConflict(
                     "Another monitoring tool started and fan restoration could not be confirmed; restart Windows before monitoring"
                 )
+            if status.get("state") == "error" and status.get("stop_cause") == "hardware_access_paused":
+                # The child may have found the same tool just before this scan.
+                # Its verified exit can use the same uninterrupted clear period.
+                with self.lock:
+                    if not hasattr(self, "_fan_pause_stops"):
+                        self._fan_pause_stops = {}
+                    self._fan_pause_stops[attribute] = process
 
     def quit(self):
         if not self.running:
