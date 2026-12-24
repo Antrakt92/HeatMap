@@ -414,12 +414,12 @@ class OverlayHelperTests(unittest.TestCase):
         ))
 
     def test_parse_autostart_task_xml_accepts_real_schtasks_shape(self):
-        xml = _task_xml(r'"C:\Python313\pythonw.exe"', r'"C:\Users\Dima\Documents\GitHub\HeatMap\overlay.py"')
+        xml = _task_xml(r'"C:\Python313\pythonw.exe"', r'"C:\HeatMap Test\Projects\HeatMap\overlay.py"')
 
         definition = overlay._parse_autostart_task_xml(xml)
 
         self.assertEqual(definition.command, r'"C:\Python313\pythonw.exe"')
-        self.assertEqual(definition.arguments, r'"C:\Users\Dima\Documents\GitHub\HeatMap\overlay.py"')
+        self.assertEqual(definition.arguments, r'"C:\HeatMap Test\Projects\HeatMap\overlay.py"')
         self.assertEqual(definition.run_level, "")
 
     def test_parse_autostart_task_xml_tolerates_wrong_utf16_declaration(self):
@@ -440,7 +440,7 @@ class OverlayHelperTests(unittest.TestCase):
         self.assertEqual(definition.arguments, r'"C:\HeatMap\overlay.py"')
 
     def test_build_autostart_task_xml_round_trips_safe_contract(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         xml = overlay._build_autostart_task_xml(
             user_id,
             app_dir=r"C:\Heat Map & Tools",
@@ -466,7 +466,7 @@ class OverlayHelperTests(unittest.TestCase):
         self.assertIn(r"Heat Map & Tools\run_as_admin.bat", definition.arguments)
 
     def test_classify_autostart_rejects_extra_trigger_and_action(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         root = ET.fromstring(overlay._build_autostart_task_xml(user_id))
         namespace = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
         triggers = root.find(f"{namespace}Triggers")
@@ -483,7 +483,7 @@ class OverlayHelperTests(unittest.TestCase):
         )
 
     def test_classify_autostart_rejects_each_mutated_lifecycle_contract(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         safe = overlay._parse_autostart_task_xml(overlay._build_autostart_task_xml(user_id))
         mutations = {
             "run_only_if_network_available": "true",
@@ -532,7 +532,7 @@ class OverlayHelperTests(unittest.TestCase):
         self.assertNotIn("<Objs", message)
 
     def test_query_autostart_retries_transient_rpc_failure(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         failure = _completed(returncode=1, stderr=_task_rpc_clixml_error())
         success = _completed(stdout=overlay._build_autostart_task_xml(user_id))
         with (
@@ -566,7 +566,7 @@ class OverlayHelperTests(unittest.TestCase):
             overlay, "_run_task_powershell", return_value=(result, None)
         ) as run:
             ok, _message = overlay._register_autostart_xml(
-                overlay._build_autostart_task_xml(r"DESKTOP\Dima")
+                overlay._build_autostart_task_xml(r"DESKTOP\HeatMapTest")
             )
 
         self.assertTrue(ok)
@@ -579,7 +579,7 @@ class OverlayHelperTests(unittest.TestCase):
         with (
             mock.patch.object(overlay, "_current_user_id", return_value="S-1-5-21-1"),
             mock.patch.object(overlay, "_current_user_account", return_value=r"ADMIN\Admin"),
-            mock.patch.object(overlay, "_interactive_user_account", return_value=r"DESKTOP\Dima"),
+            mock.patch.object(overlay, "_interactive_user_account", return_value=r"DESKTOP\HeatMapTest"),
         ):
             user_id, identities, error = overlay._resolve_autostart_identity()
 
@@ -595,12 +595,12 @@ class OverlayHelperTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            overlay._classify_autostart_task(legacy, r"DESKTOP\Dima"),
+            overlay._classify_autostart_task(legacy, r"DESKTOP\HeatMapTest"),
             overlay.AUTOSTART_LEGACY_UNSAFE,
         )
 
     def test_autostart_enabled_accepts_only_safe_current_definition(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         safe = overlay._parse_autostart_task_xml(
             overlay._build_autostart_task_xml(user_id)
         )
@@ -624,7 +624,7 @@ class OverlayHelperTests(unittest.TestCase):
 
     def test_enable_autostart_keeps_legacy_registry_on_create_failure(self):
         with (
-            mock.patch.object(overlay, "_current_user_id", return_value=r"DESKTOP\Dima"),
+            mock.patch.object(overlay, "_current_user_id", return_value=r"DESKTOP\HeatMapTest"),
             mock.patch.object(overlay, "_query_autostart_task_definition", return_value=(None, None)),
             mock.patch.object(overlay, "_register_autostart_xml", return_value=(False, "create failed")),
             mock.patch.object(overlay, "_delete_legacy_autostart_value") as delete_legacy,
@@ -636,7 +636,7 @@ class OverlayHelperTests(unittest.TestCase):
         delete_legacy.assert_not_called()
 
     def test_enable_autostart_deletes_legacy_registry_after_successful_create(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         safe = overlay._parse_autostart_task_xml(overlay._build_autostart_task_xml(user_id))
         with (
             mock.patch.object(overlay, "_current_user_id", return_value=user_id),
@@ -655,7 +655,7 @@ class OverlayHelperTests(unittest.TestCase):
         delete_legacy.assert_called_once()
 
     def test_classify_autostart_rejects_unsafe_lifecycle_setting(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         safe = overlay._parse_autostart_task_xml(overlay._build_autostart_task_xml(user_id))
         unsafe = overlay.AutostartTaskDefinition(
             **{
@@ -670,7 +670,7 @@ class OverlayHelperTests(unittest.TestCase):
         )
 
     def test_enable_autostart_replaces_legacy_task_fail_closed(self):
-        user_id = r"DESKTOP\Dima"
+        user_id = r"DESKTOP\HeatMapTest"
         legacy = overlay.AutostartTaskDefinition(
             principal_count=1,
             principal_user_id=user_id,
@@ -725,7 +725,7 @@ class OverlayHelperTests(unittest.TestCase):
             command=r"C:\Windows\System32\notepad.exe",
         )
         with (
-            mock.patch.object(overlay, "_current_user_id", return_value=r"DESKTOP\Dima"),
+            mock.patch.object(overlay, "_current_user_id", return_value=r"DESKTOP\HeatMapTest"),
             mock.patch.object(overlay, "_query_autostart_task_definition", return_value=(collision, None)),
             mock.patch.object(overlay, "_delete_autostart_task") as delete,
             mock.patch.object(overlay, "_register_autostart_xml") as register,
