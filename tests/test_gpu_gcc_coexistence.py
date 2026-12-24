@@ -102,4 +102,8 @@ class GpuGccCoexistenceTests(unittest.TestCase):
                                (['gcc.exe', 'atisetup.exe'], False),
                                (['gcc.exe', 'hwinfo64.exe'], False)):
             with self.subTest(names=names), mock.patch.object(guard, 'hardware_conflicts', return_value=names):
-                self.assertEqual(overlay._gpu_control_available(), allowed)
+                app = sensor_app(1)
+                app.config = {'gpu_fans_enabled': True}
+                app.gpu_fan_worker = mock.Mock(process=None)
+                app._start_enabled_fan_workers()
+                self.assertEqual(app.gpu_fan_worker.start.called, allowed)

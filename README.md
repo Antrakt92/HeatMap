@@ -99,6 +99,13 @@ RX 7900 XT Gaming OC. Saved settings can restart them at the next launch.
 On a supported B550 profile without matching calibration, startup can include
 a full-speed fan check.
 
+If HWiNFO or CPU-Z opens, HeatMap keeps showing readings and pauses affected
+fan controls. Once the tool exits, allow 15 seconds for access checks, then
+a few seconds for fresh readings and controller startup. A mode you turn
+off while waiting stays off. If HeatMap cannot confirm that the previous
+controller released the hardware, check **Cooling → Cooling status and policy**
+and **Diagnostics → Copy diagnostics** before retrying.
+
 Review the [cooling reference](docs/REFERENCE.md#automatic-case-cooling) and
 [GPU requirements](docs/REFERENCE.md#automatic-gpu-fans) before enabling a
 controller. Temperature colors show application warning thresholds only.

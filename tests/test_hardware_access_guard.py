@@ -50,6 +50,7 @@ class HardwareAccessGuardTests(unittest.TestCase):
     def test_controllers_classify_installer_only_without_masking_ownership_conflict(self):
         for scope in ('control', 'gpu_control', 'independent_case_control'):
             for names, kind in ((['atisetup.exe'], 'driver_change'),
+                                (['atisetup.exe', 'hwinfo64.exe'], 'driver_change'),
                                 (['atisetup.exe', 'fancontrol.exe'], None)):
                 with self.subTest(scope=scope, conflicts=names), mock.patch.object(
                         guard, 'hardware_conflicts', return_value=names):
@@ -211,7 +212,7 @@ class HardwareAccessGuardTests(unittest.TestCase):
             with self.assertRaises(guard.HardwareAccessConflict) as caught:
                 guard.require_hardware_access('monitor')
             self.assertEqual(caught.exception.kind, 'driver_change')
-        with mock.patch.object(guard.psutil, 'process_iter', return_value=[process('cpuz.exe')]):
+        with mock.patch.object(guard.psutil, 'process_iter', return_value=[process('fancontrol.exe')]):
             with self.assertRaises(guard.HardwareAccessConflict) as caught:
                 guard.require_hardware_access('control')
             self.assertIsNone(caught.exception.kind)
@@ -265,10 +266,23 @@ class HardwareAccessGuardTests(unittest.TestCase):
                 guard.require_hardware_access()
             guard.require_hardware_access()
 
-    def test_conflict_message_names_tools_and_explains_close_then_restart(self):
-        with mock.patch.object(guard.psutil, "process_iter", return_value=[process("HwInfo64.exe")]):
+    def test_monitor_only_conflict_is_a_typed_pause_until_tools_exit(self):
+        for name in ('hwinfo64.exe', 'hwinfo32.exe', 'cpuz.exe', 'cpuz_x64.exe'):
+            for scope in ('control', 'gpu_control', 'independent_case_control'):
+                with self.subTest(name=name, scope=scope), mock.patch.object(
+                        guard.psutil, 'process_iter', return_value=[process(name.upper())]):
+                    with self.assertRaises(guard.HardwareAccessConflict) as caught:
+                        guard.require_hardware_access(scope)
+                    self.assertIn(caught.exception.kind, guard.RECOVERABLE_ACCESS_KINDS)
+                    self.assertIn(name, str(caught.exception))
+                    self.assertNotIn('restart HeatMap', str(caught.exception))
+
+    def test_competing_controller_still_requires_explicit_restart(self):
+        with mock.patch.object(guard.psutil, "process_iter", return_value=[
+                process("HwInfo64.exe"), process("FanControl.exe")]):
             with self.assertRaises(guard.HardwareAccessConflict) as caught:
                 guard.require_hardware_access()
+        self.assertIsNone(caught.exception.kind)
         self.assertIn("hwinfo64.exe", str(caught.exception))
         self.assertIn("Close", str(caught.exception))
         self.assertIn("restart HeatMap", str(caught.exception))

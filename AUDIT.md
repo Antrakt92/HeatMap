@@ -26,6 +26,11 @@ and [driver recovery report](docs/driver-recovery-audit-2026-10-22.md).
   interruptions. Distinguish a verified release from pending or unknown
   restoration. A conflicting controller must still block takeover. Use mocks
   to reproduce unavailable drivers and loss of ownership.
+- During ordinary x64 use with HWiNFO or CPU-Z, check that sensor updates
+  continue, enabled controls show one pause notice and the countdown starts
+  on exit. After access clears, confirm that only previously enabled modes
+  resume. The automated checks cover both detection orders, tools already
+  open at launch, repeated interruptions and unconfirmed restoration.
 
 ## P2 - Storage and low-space recovery
 

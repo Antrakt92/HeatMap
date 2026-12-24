@@ -373,6 +373,9 @@ class B850WorkerTests(unittest.TestCase):
         def guard(_scope):
             if fault == "driver_pause" and backend.writes:
                 raise access.HardwareAccessConflict("AtiSetup", kind="driver_change")
+            if fault == "monitor_pause" and backend.writes:
+                with mock.patch.object(access, "hardware_conflicts", return_value=["hwinfo64.exe"]):
+                    access.require_hardware_access(_scope)
         with (mock.patch.dict(sys.modules, clr=NS(AddReference=mock.Mock())),
               mock.patch.object(overlay, "_is_admin", return_value=True),
               mock.patch.object(overlay, "_runtime_dll_errors", return_value=[]),
@@ -412,6 +415,16 @@ class B850WorkerTests(unittest.TestCase):
 
     def test_running_worker_reports_driver_pause_after_restoring_registers(self):
         result, _publish, terminal, backend = self.run_worker(fault="driver_pause")
+        self.assertEqual(result, 1)
+        self.assertEqual(terminal["stop_cause"], "hardware_access_paused")
+        self.assertTrue(terminal["control_attempted"])
+        self.assertTrue(terminal["restore_confirmed"])
+        self.assertFalse(terminal["recovery_pending"])
+        self.assertEqual(terminal["restore_errors"], [])
+        self.assertTrue(all(backend.values[r] == 0xC0 for r in b850.MODES))
+
+    def test_running_worker_reports_temporary_monitor_pause_with_restored_registers(self):
+        result, _, terminal, backend = self.run_worker(fault="monitor_pause")
         self.assertEqual(result, 1)
         self.assertEqual(terminal["stop_cause"], "hardware_access_paused")
         self.assertTrue(terminal["control_attempted"])

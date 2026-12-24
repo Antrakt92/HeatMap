@@ -44,8 +44,8 @@ read-only UFS case-temperature query on supported devices.
 Capacity rows, warnings, alerts, and usage peaks all use Windows volume readings. The warning panel also shows free GiB, using the same 80% warning and 90% critical thresholds. Volume read failures remain visible in the panel and Copy diagnostics. Expired readings are not displayed as current, and fresh volume rows remain available if hardware-temperature readings fail.
 
 The warning panel shows current problems in brief; click it to copy full technical
-diagnostics. A competing monitor warns about paused case-fan control only when
-automatic case fans are enabled. Normal GPU standby and initial sensor waiting
+diagnostics. A monitor pause shows the affected enabled controls, the blocking
+tool and a countdown after it exits. Normal GPU standby and initial sensor waiting
 do not add warnings; pending restoration and controller errors remain visible.
 Failed autostart checks are reinspected every minute without changing task settings;
 a successful check removes the warning. Failed task migrations require manual repair.
@@ -346,7 +346,7 @@ stop checks. If startup times out or the controller loses running tachometer
 feedback, the overlay shows the reason and retries after 30 seconds under
 firmware control. Each attempt requires two valid samples from all three
 headers and confirmed release from the previous worker. Recovery never retries
-unverified restoration, hardware conflicts or invalid sensor identities.
+unverified restoration, ownership conflicts or invalid sensor identities.
 If feedback stays unavailable, check physical rotation, connections and
 BIOS/Smart Fan settings. HeatMap does not force takeover to test a missing tach.
 Results and the configuration backup are in `%LOCALAPPDATA%/HeatMap/`.
@@ -453,11 +453,26 @@ FanControl, SIV, EasyTune, GCC and Ryzen Master, alone or together:
 HeatMap keeps read-only CPU, GPU, motherboard fan, and storage monitoring available
 while B550 case control remains paused. The separately commissioned independent
 B850 profile and GPU assistance may continue beside GCC alone, with their own
-ownership checks; other listed tools pause both. RAM usage comes from Windows; the additional DDR5
-SPD/SMBus inventory is disabled beside these tools. The control pause remains until
-HeatMap restarts, including if the other tools close during the session. Starting
-or closing additional monitoring tools does not stop sensor updates. When another
-tool starts, HeatMap confirms handback of the affected fan controllers before shared reads.
+ownership checks. Other listed tools pause both. RAM usage comes from Windows.
+HeatMap confirms handback of the affected controllers before shared reads and
+disables the additional DDR5 SPD/SMBus inventory. Full sensor inventory returns
+after 15 seconds without a conflicting tool.
+
+HWiNFO and CPU-Z can start before or during a session. After they exit,
+HeatMap waits for 15 seconds of verified access for each affected controller.
+A returning tool or a long gap between checks resets this wait. With fresh
+native temperatures, HeatMap starts only the enabled modes it deferred at launch
+or stopped for this pause. A stopped controller must have exited and reported
+successful restoration or confirmed it sent no commands, with no pending
+recovery, settings conflict or publication error. Switching a mode off cancels
+its restart. The two Cooling menu entries reflect the current pause.
+
+FanControl, SIV, EasyTune and Ryzen Master may change settings. Even a brief
+appearance blocks automatic takeover for the rest of the session. GCC has
+the same effect for B550 case control. Review settings and close the competing
+tool before restarting HeatMap. An external GPU curve change still requires
+the explicit conflict procedure described under automatic GPU fans.
+
 An installer detected before the next sensor call pauses native monitoring and
 stops fan assistance normally. Monitoring checks access every two seconds and
 reopens its native reader after 15 seconds of uninterrupted verified access,
@@ -467,8 +482,8 @@ Storage-temperature polling also resumes after the pause. For each enabled fan
 controller that stopped for the pause, an exited process, confirmed handback
 and fresh native readings allow one automatic restart attempt. If the sensor
 monitor requested the stop, the window polls responsively for two seconds
-after monitoring recovers. If a controller detected the access interruption
-itself, its control scope must stay clear across 15 seconds of responsive polls.
+after monitoring recovers. If only a controller detected the interruption,
+its control scope must stay clear across 15 seconds of responsive polls.
 The new controller checks hardware access and ownership again before taking over.
 An unknown conflict, failed native closure, or unconfirmed fan handback still
 requires intervention. This cannot guarantee recovery from a driver removed
@@ -607,10 +622,11 @@ than forcing the whole idle/redraw queue to finish. Edge-hover and controller
 polling can run between stages. The final resized window is clamped to its
 monitor's work area, including when a long warning expands the footer.
 
-A GPU access conflict detected before opening the native AMD interface also
-permits one automatic retry. The previous worker must have exited without opening
+A transient GPU startup block detected before opening the native AMD interface
+can also permit one automatic retry. The previous worker must have exited without opening
 the interface or sending commands, with no pending recovery or restoration errors.
 GPU control access must remain available for two seconds of responsive polling.
+The longer wait above applies for detected monitor and driver pauses.
 Worker-reported ownership conflicts after native initialization require manual review.
 Automatic recovery preserves the GPU settings conflict check.
 
