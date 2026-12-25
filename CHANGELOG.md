@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.0 — 2026-12-25
+
+- See the current reading and 60-second peak beside each full-view graph.
+  CPU and GPU also show the average load, making a brief spike easier to
+  distinguish from sustained activity. The case graph shows the average
+  measured RPM of the visible SYS fans.
+- Hover over a small graph to inspect past readings without covering the
+  current number. Click to enlarge it with a numbered percentage or RPM
+  scale. On narrow screens the graph moves below the figures.
+- Missing readings leave gaps and stay out of averages. A change in the
+  GPU load source or the visible fan sensors starts a new graph for that
+  reading. The other graphs keep their history.
+
 ## 1.9.0 — 2026-12-24
 
 - See the last minute of CPU load, GPU load and RAM usage in the full view.

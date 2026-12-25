@@ -25,6 +25,23 @@ class CaseHistoryTests(unittest.TestCase):
                          [[(0, 1100), (1, 500)], [(5, 900)], [(6, 1000)], [(7, 900)]])
         self.assertFalse(list(history.segments("case_rpm", 70)))
 
+    def test_summary_does_not_mix_sources_across_a_pause(self):
+        history = ActivityHistory()
+        history.record(0, dict(gpu_load=98, gpu_load_source="Driver activity"),
+                       case_fans={1: fan(1, 1500)})
+        history.record(2, {})
+        history.record(4, dict(gpu_load=4, gpu_load_source="Windows D3D"),
+                       case_fans={1: fan(1, 700), 2: fan(2, 900)})
+        history.record(6, {})
+        history.record(8, dict(gpu_load=0, gpu_load_source="Windows D3D"),
+                       case_fans={1: fan(1, 900), 2: fan(2, 900)})
+        self.assertEqual(list(history.segments("case_rpm", 8, latest_source=True)),
+                         [[(4, 800)], [(8, 900)]])
+        self.assertEqual(list(history.segments("gpu_load", 8, latest_source=True)),
+                         [[(4, 4)], [(8, 0)]])
+        self.assertEqual(history.current("gpu_load", 8), 0)
+        self.assertIsNone(history.current("gpu_load", 14))
+
 
 class FullViewChartTests(TkTestCase):
     def setUp(self):
@@ -84,7 +101,11 @@ class FullViewChartTests(TkTestCase):
                 self.assertTrue(graph.winfo_ismapped())
                 self.assertGreater(graph.winfo_height(), 60)
                 self.assertIn("78%", graph.itemcget("readout", "text"))
-                graph.event_generate("<Motion>", x=graph.winfo_width() // 2, y=22)
+                self.assertEqual([graph.itemcget(i, "text") for i in graph.find_withtag("scale")],
+                                 ["0%", "50%", "100%"])
+                middle = graph.find_withtag("time")[1]
+                self.assertEqual(graph.itemcget(middle, "text"), "30s")
+                graph.event_generate("<Motion>", x=round(graph.coords(middle)[0]), y=22)
                 self.assertIn("78%", graph.itemcget("readout", "text"))
                 graph.event_generate("<Motion>", x=8, y=22)
                 self.assertNotIn("78%", graph.itemcget("readout", "text"))
@@ -103,6 +124,55 @@ class FullViewChartTests(TkTestCase):
                 start.assert_not_called()
                 gpu.assert_not_called()
 
+    def test_graph_identifies_the_live_load_and_rolling_peak_without_a_click(self):
+        with mapped_layout_app() as (app, _):
+            now = time.monotonic()
+            app.compact_view.history.record(now-70, dict(cpu_load=99))
+            app.compact_view.history.record(now-30, dict(cpu_load=76))
+            self.publish(app, cpu_load=7, gpu_load=8, gpu_load_source="Driver activity")
+            charts = app.activity
+            self.assertEqual(charts.labels["cpu_load"].cget("text"), "CPU load")
+            self.assertEqual(charts.labels["gpu_load"].cget("text"), "GPU load")
+            self.assertEqual(charts.labels["ram_pct"].cget("text"), "RAM used")
+            self.assertEqual(app.rows["cpu_load"].cget("text"), "7%")
+            self.assertEqual(app.rows["gpu_load"].cget("text"), "8% drv")
+            self.assertEqual(charts.values["case_rpm"].cget("text"), "1000 RPM")
+            plot = charts.plots["cpu_load"]
+            caption = charts.captions["cpu_load"]
+            self.assertEqual(caption.cget("text"), "60s peak 76%")
+            self.assertEqual(charts.notes["cpu_load"].cget("text"), "Avg 42%")
+            self.assertEqual(charts.notes["case_rpm"].cget("text"), "SYS average")
+            self.assertEqual(charts.notes["gpu_load"].cget("text"), "")
+            plot.event_generate("<Motion>", x=plot.winfo_width() // 2, y=8)
+            self.assertIn("76%", caption.cget("text"))
+            self.assertIn("ago", caption.cget("text"))
+            self.assertEqual(app.rows["cpu_load"].cget("text"), "7%")
+            self.assertIsNone(charts.expanded)
+            plot.event_generate("<Leave>")
+            self.assertEqual(caption.cget("text"), "60s peak 76%")
+            self.publish(app, cpu_load=None, fans=[fan(1, 1000)])
+            self.assertEqual(charts.notes["cpu_load"].cget("text"), "")
+            for key in ("cpu_load", "case_rpm"):
+                self.assertEqual(charts.captions[key].cget("text"), "No reading")
+                self.assertEqual(charts.values[key].cget("text"), "--")
+                self.assertFalse(charts.plots[key].find_withtag("latest"))
+
+    def test_live_zero_and_missing_samples_have_different_summaries(self):
+        with mapped_layout_app() as (app, _):
+            now = time.monotonic()
+            history = app.compact_view.history
+            history.record(now - 59, dict(cpu_load=80))
+            history.record(now - 6, dict(cpu_load=20))
+            history.record(now - 4, dict(cpu_load=None))
+            self.publish(app, cpu_load=0)
+            charts = app.activity
+            self.assertEqual(charts.notes["cpu_load"].cget("text"), "Avg 33%")
+            self.assertEqual(charts.captions["cpu_load"].cget("text"), "60s peak 80%")
+            charts.render(app._sensor_sample_time + 2)
+            self.assertEqual(charts.notes["cpu_load"].cget("text"), "Avg 10%")
+            self.assertEqual(charts.captions["cpu_load"].cget("text"), "60s peak 20%")
+            self.assertTrue(charts.plots["cpu_load"].find_withtag("latest"))
+
     def test_hover_over_an_explicit_gap_does_not_report_a_neighboring_sample(self):
         with mapped_layout_app() as (app, _):
             now = time.monotonic()
@@ -111,7 +181,8 @@ class FullViewChartTests(TkTestCase):
             self.publish(app)
             app.activity.toggle("cpu_load")
             graph = app.activity.details["cpu_load"]
-            graph.event_generate("<Motion>", x=graph.winfo_width() // 2, y=22)
+            middle = graph.find_withtag("time")[1]
+            graph.event_generate("<Motion>", x=round(graph.coords(middle)[0]), y=22)
             self.assertIn("No sample", graph.itemcget("readout", "text"))
 
     def test_narrow_screen_preserves_readings_and_reveals_ram_chart(self):
@@ -120,9 +191,16 @@ class FullViewChartTests(TkTestCase):
                          gpu_vram_pct=25, gpu_vram_used_gb=4.8, gpu_vram_total_gb=19.9,
                          cpu_fan=1440, gpu_fan=900, gpu_fan_pct=52)
             self.assertLessEqual(app.root.winfo_width(), 300)
+            for key, chart in app.activity.plots.items():
+                self.assertGreater(chart.winfo_width(), 160, key)
             for item in app.header.winfo_children():
                 font = overlay.tkfont.Font(root=item, font=item.cget("font"))
                 self.assertGreaterEqual(item.winfo_width(), font.measure(item.cget("text")))
+            for entries in (app.activity.labels, app.activity.values, app.activity.captions, app.activity.notes):
+                for key, label in entries.items():
+                    self.assertTrue(label.winfo_ismapped(), key)
+                    self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth(), key)
+                    self.assertGreaterEqual(label.winfo_height(), label.winfo_reqheight(), key)
             for key in ("cpu_temp", "cpu_load", "cpu_clock", "cpu_fan", "gpu_temp", "gpu_clock",
                         "gpu_load", "gpu_fan", "vram", "ram_gb", "ram_pct"):
                 label = app.rows[key]
@@ -142,8 +220,16 @@ class FullViewChartTests(TkTestCase):
             wider = ((left, top, left + 1280, bottom),) * 2
             with mock.patch.object(overlay, "_get_monitor_areas", return_value=(wider,)):
                 app._fit_content()
-                self.assertEqual(app.rows["cpu_temp"].winfo_rooty(), app.rows["cpu_load"].winfo_rooty())
-                self.assertEqual(plot.winfo_rooty(), app.rows["ram_gb"].winfo_rooty())
+                self.assertEqual(app.rows["cpu_temp"].winfo_rooty(), app.rows["cpu_clock"].winfo_rooty())
+                for key in ("cpu_load", "gpu_load", "case_rpm", "ram_pct"):
+                    plot = app.activity.plots[key]
+                    value = app.activity.values[key]
+                    self.assertLessEqual(plot.winfo_rootx() + plot.winfo_width(), value.winfo_rootx())
+                    self.assertLessEqual(plot.winfo_rooty(), value.winfo_rooty())
+                    self.assertGreaterEqual(plot.winfo_rooty() + plot.winfo_height(),
+                                            value.winfo_rooty() + value.winfo_height())
+                self.assertGreaterEqual(plot.winfo_rooty() + plot.winfo_height(),
+                                        app.rows["ram_gb"].winfo_rooty() + app.rows["ram_gb"].winfo_height())
 
     def test_missing_data_has_no_live_dot_and_case_feedback_never_uses_duty(self):
         with mapped_layout_app() as (app, _):

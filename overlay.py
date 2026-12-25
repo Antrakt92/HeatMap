@@ -50,7 +50,7 @@ from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 
 # --- Paths ---
@@ -3225,12 +3225,12 @@ class OverlayApp:
         self.groups = {}
         self.DISK_CLR = "#fdba74"
         cpu = self._make_group("CPU", "#6ea8fe", "cpu_load")
-        self._make_summary_row(cpu, "Load" if self._windows_only else "Package", "cpu")
+        self._make_summary_row(cpu, "Clock" if self._windows_only else "Package", "cpu")
         self._make_row("cpu_fan", "Fan 1", parent=cpu)
         self._make_row("cpu_optional_fan", "Fan 2", parent=cpu)
 
         gpu = self._make_group("GPU", "#c084fc", "gpu_load")
-        self._make_summary_row(gpu, "Load" if self._windows_only else "Core", "gpu")
+        self._make_summary_row(gpu, "Clock" if self._windows_only else "Core", "gpu")
         self._make_row("gpu_hotspot_temp", "Hotspot", parent=gpu)
         hotspot = self.rows["gpu_hotspot_temp"]
         self.rows["gpu_delta"] = tk.Label(hotspot.master, text="--", font=("Segoe UI", 9),
@@ -3261,17 +3261,7 @@ class OverlayApp:
 
         memory = tk.Frame(self.content, bg="#1a1a2e", padx=5)
         memory.pack(fill="x")
-        ram_row = tk.Frame(memory, bg="#1a1a2e")
-        ram_row.pack(fill="x", pady=1)
-        self.ram_figures = tk.Frame(ram_row, bg="#1a1a2e")
-        self.ram_figures.pack(side="right", anchor="e")
-        for key in ("ram_pct", "ram_gb"):
-            self.rows[key] = tk.Label(self.ram_figures, text="--", font=("Segoe UI", 9),
-                                      fg="#888888", bg="#1a1a2e", anchor="e")
-            self.rows[key].pack(side="right", padx=(8, 0) if key == "ram_pct" else 0)
-        ram_label = tk.Label(ram_row, text="RAM", font=("Segoe UI", 9), fg="#67e8f9", bg="#1a1a2e")
-        ram_label.pack(side="left")
-        self.activity.attach("ram_pct", ram_label, self.rows["ram_gb"], self.rows["ram_pct"])
+        self.activity.attach("ram_pct", memory, self.rows)
         storage = tk.Frame(self.content, bg="#1a1a2e", padx=5)
         storage.pack(fill="x", pady=(4, 5))
         self.details_frame = tk.Frame(storage, bg="#1a1a2e")
@@ -3444,12 +3434,7 @@ class OverlayApp:
                               font=("Segoe UI", 8, "bold"), relief="flat", bd=1, padx=4, pady=2)
         group.pack(fill="x", pady=(0, 5))
         if metric:
-            row = tk.Frame(group, bg="#1a1a2e")
-            row.pack(fill="x")
-            label = tk.Label(row, text=title, font=group.cget("font"), fg=color,
-                             bg="#1a1a2e", anchor="w", padx=0, pady=0)
-            label.pack(side="left")
-            self.activity.attach(metric, label)
+            self.activity.attach(metric, group, self.rows)
         self.groups[title] = group
         return group
 
@@ -3472,7 +3457,7 @@ class OverlayApp:
         summary_label.pack(side="left")
         if hasattr(self, "summary_labels"):
             self.summary_labels[prefix] = summary_label
-        for metric in ("load", "clock", "temp"):
+        for metric in ("clock", "temp"):
             widget = tk.Label(row, text="--", font=("Segoe UI", 9), fg="#888888", bg="#1a1a2e", anchor="e")
             widget.pack(side="right", padx=(6, 0))
             self.rows[f"{prefix}_{metric}"] = widget
@@ -3819,9 +3804,10 @@ class OverlayApp:
 
     def show_sensor_guide(self):
         meanings = (
-            "Graphs show one minute of CPU load, GPU load and RAM usage. Gaps mean missing samples.\n"
-            "CASE COOLING shows average RPM across the visible SYS rows.\n"
-            "In Full view, click a heading or graph to expand it. Hover to inspect, click again to close.\n"
+            "The bold number is the current reading. The graph runs from 60 seconds ago to now.\n"
+            "60s peak is the highest reading in that minute. Avg uses available load samples only.\n"
+            "The case graph shows the average RPM of visible SYS rows. Gaps mean missing samples.\n"
+            "In full view, hover over a graph to read past values. Click to enlarge or close it.\n"
             "Right-click anywhere on HeatMap for settings.\n"
             "Core: ordinary GPU temperature. Hotspot: hottest measured GPU point.\n"
             "Δ: Hotspot minus Core; a persistent large gap needs checking.\n"
@@ -4034,12 +4020,8 @@ class OverlayApp:
             # update_idletasks() can drain an unbounded repaint queue under load.
             self._layout_after_id = self.root.after(10, self._advance_layout)
 
-    def _fit_reading_rows(self, width, ram_width):
-        # Let the RAM plot keep a usable target even with large Windows fonts.
-        figures = self.ram_figures
-        side = "bottom" if width < ram_width else "right"
-        if figures.pack_info()["side"] != side:
-            figures.pack_configure(side=side)
+    def _fit_reading_rows(self, width):
+        self.activity.fit_width(width)
         available = width - 10
         for row in self._reading_rows:
             if row not in self._wrapped_rows and row.winfo_reqwidth() <= available:
@@ -4100,8 +4082,7 @@ class OverlayApp:
         yield
         preferred_width = max(240, content.preferred_width() if self.compact_enabled else content.winfo_reqwidth())
         if not self.compact_enabled:
-            ram_width = self.activity.labels["ram_pct"].winfo_reqwidth() + self.ram_figures.winfo_reqwidth() + 56
-            preferred_width = max(preferred_width, ram_width, *self._wrapped_rows.values())
+            preferred_width = max(preferred_width, self.activity.preferred_width(), *self._wrapped_rows.values())
         # Text updates can reach nested Frame requested widths a geometry pass
         # later. Reserve numeric columns from their actual font measurements so
         # a long model and high DPI cannot clip capacity during that interval.
@@ -4136,7 +4117,7 @@ class OverlayApp:
             if self.compact_enabled:
                 self.compact_view.fit_width(width)
             else:
-                self._fit_reading_rows(width, ram_width)
+                self._fit_reading_rows(width)
             for key, value in detail_values:
                 label_width = sum(child.winfo_reqwidth() for child in value.master.winfo_children() if child is not value)
                 wrap = max(20, min(260, width - label_width - 20))
@@ -5674,9 +5655,10 @@ class OverlayApp:
                 else:
                     self.rows[key].pack_forget()
                 if component in getattr(self, "summary_labels", {}):
-                    self.summary_labels[component].config(
-                        text=("Temperature" if component == "gpu" and data.get(key) is not None
-                              else data.get(component + "_temp_label", "Load")))
+                    label = "Clock"
+                    if data.get(key) is not None:
+                        label = "Temperature" if component == "gpu" else data.get("cpu_temp_label") or "Temperature"
+                    self.summary_labels[component].config(text=label)
         if "native_thermal" in self.rows:
             zones = data.get("thermal_zones", [])
             if zones:
@@ -5719,7 +5701,7 @@ class OverlayApp:
         else:
             self.rows["cpu_clock"].config(text="", fg="#888888")
         self.rows["cpu_load"].config(
-            text=f"{cpu_load}%" if cpu_load is not None else "",
+            text=f"{cpu_load}%" if cpu_load is not None else "--",
             fg=load_color(cpu_load)
         )
 
@@ -5755,7 +5737,7 @@ class OverlayApp:
         else:
             self.rows["gpu_clock"].config(text="", fg="#888888")
         self.rows["gpu_load"].config(
-            text=(f"{gpu_load}%" + (" drv" if data.get("gpu_load_source") in ('Driver activity', 'AMD ADLX') else "")) if gpu_load is not None else "",
+            text=(f"{gpu_load}%" + (" drv" if data.get("gpu_load_source") in ('Driver activity', 'AMD ADLX') else "")) if gpu_load is not None else "--",
             fg=load_color(gpu_load)
         )
 
@@ -5831,7 +5813,7 @@ class OverlayApp:
                 text=f"{ram_pct}%", fg=_metric_color(ram_pct, _METRIC_THRESHOLDS["ram_pct"])
             )
         else:
-            self.rows["ram_pct"].config(text="", fg="#888888")
+            self.rows["ram_pct"].config(text="--", fg="#888888")
 
         self._update_storage_rows(data.get("disks", []), volumes)
         self._service_fan_heartbeats()

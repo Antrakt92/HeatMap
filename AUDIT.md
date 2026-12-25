@@ -106,8 +106,10 @@ submenu ordering and return to the desktop layer after leaving the menu.
   is also accessible through a directory junction. Automatic checks cover the
   existing task, mismatched paths, changed permissions and disabled preferences.
 - Switch between Compact, Expand and Show details during a normal workload.
-  Open the full view graphs and check sample values across sleep and resume.
-  Compare the case graph with the mean RPM of the visible SYS rows.
+  Compare the bold readings with the last point on each graph. Hover over
+  the same sample in both graph sizes and check the age and value across
+  sleep and resume. Compare the case graph with the mean RPM of the visible
+  SYS rows. Check a GPU load source switch during normal use.
   Confirm that a restart restores the view and starts a fresh history.
 
 ## P3 - Multi-monitor and mixed DPI
@@ -120,8 +122,8 @@ submenu ordering and return to the desktop layer after leaving the menu.
   on top modes. The window must remain accessible and save its new position.
 - Offscreen Tk tests cover both views at three scales, including narrow rows
   that previously clipped readings and scrolling to an expanded RAM graph.
-  Repeat on stacked physical displays with
-  different scale settings and a taskbar along the seam.
+  Repeat on stacked physical displays with different scale settings and a
+  taskbar along the seam. Check the peak, average and live number at each scale.
 - Check wrapping, scrolling, menus and actual window order. Verify the title,
   close button and taskbar remain accessible. Exercise narrow layouts at 100%,
   150% and 200% with long warnings, missing readings, actual and estimated
