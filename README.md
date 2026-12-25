@@ -16,17 +16,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/heatmap-overlay.png" alt="HeatMap with sample CPU, GPU, case fan and RAM graphs beside the full readings" width="312">
+  <img src="docs/heatmap-overlay.png" alt="HeatMap showing sample live readings, 60-second peaks and average CPU and GPU load" width="316">
 </p>
 
 Keep hardware readings on your desktop. HeatMap normally sits beneath
 application windows, with optional Always on top and edge-hover modes. Drag the
 title bar to position it. The app remembers its location.
 
-Watch the last minute of CPU load, GPU load and RAM usage beside the readings.
-**CASE COOLING** shows the average speed of the visible SYS fans in RPM.
-Click a heading or graph to [open a larger graph](docs/heatmap-history.png).
-Move the pointer across it to see the value and how long ago it was measured.
+Read the **current value** on the right of each graph. The line shows the
+last minute, with the newest sample on the right. **60s peak** is the highest
+reading in that minute. On CPU and GPU, **Avg** helps distinguish a brief
+spike from sustained load. **Case fans** shows the mean RPM of the visible
+SYS fans. **RAM used** shows the percentage and the used/total GiB.
+
+Hover over a line to inspect a past reading while keeping the current one
+visible. Click the heading or graph to [see the numbered scale](docs/heatmap-history.png).
 Click again to close it.
 
 Choose **Compact** in the title bar for just CPU, GPU and RAM. Warnings stay
@@ -85,7 +89,7 @@ sensors. Runtime and driver downloads are verified before use.
 |---|---|
 | Move the overlay | Drag the title bar |
 | Open settings | Click the gear button or right-click the overlay |
-| Inspect recent activity | Click a heading or graph in the full view and hover over the larger graph |
+| Inspect recent activity | Hover over a full-view graph for a sample or click to enlarge it |
 | Switch between compact and full views | Compact / Expand in the title bar or Display → Compact |
 | See free space and session peaks | Display → Details or Show details |
 | Start measuring new peaks | Alerts & limits → Reset recorded peaks |

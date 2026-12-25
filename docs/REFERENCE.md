@@ -710,7 +710,7 @@ corner is inside the work area, even with another screen directly below.
 ## Controls
 
 The main view groups CPU and GPU readings above the RAM and drive rows.
-On x64 it also shows CASE COOLING. On ARM64 the fan, Hotspot, video memory
+On x64 it also shows Case fans. On ARM64 the fan, Hotspot, video memory
 temperature and VRAM rows are hidden.
 The ⚙ title-bar button opens the settings menu with four sections.
 The widget stays temporarily raised while the pointer is over its menu or dialogs;
@@ -720,7 +720,7 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 |----------|-----|
 | Move | Hold and drag the title bar |
 | Settings | Click ⚙ in the title bar or right-click the overlay |
-| Inspect a graph | Click its heading or line in the full view, then move the pointer across the larger graph |
+| Inspect a graph | Hover over a small or expanded graph in the full view. Click its heading or line to change size |
 | Compact view | Compact or Expand in the title bar, or Display → Compact |
 | Always on top | Display → Always on top |
 | Autostart | Display → Autostart |
@@ -738,19 +738,25 @@ leaving the widget, settings and active edge closes settings and ends the raise.
 | Reset peaks | Alerts & limits → Reset recorded peaks |
 | Close | × button or Close HeatMap |
 
-**Activity graphs** track CPU load, GPU load and RAM usage from 0 to 100%
-over the last minute. The newest sample is on the right. On x64 the case
-graph uses the mean measured RPM of the visible SYS rows. Its vertical range
-adjusts to the speeds. A measured stop counts as zero. A missing reading,
-a change in the set of fans or a long pause breaks the line. HeatMap reuses
-the current readings and keeps this history in memory across view changes
-and peak resets. Restarting starts a new history.
+**Activity graphs** run from 60 seconds ago on the left to now on the
+right. The bold number in each full-view heading is the current reading.
+**60s peak** shows the highest available sample in the window. CPU and GPU
+**Avg** is the arithmetic mean of the available load samples. Both summaries
+appear after two readings. Missing samples leave gaps and do not count as zero.
 
-In the full view, click a heading or graph to see the range of values in
-that minute. Hover to inspect a sample. Click the larger graph to close it
-or select another heading to switch graphs. An expanded graph scrolls into
-view when space is limited. On narrow displays the RAM figures and long
-readings can move to a separate line.
+CPU load, GPU load and RAM used share a 0–100% scale. On x64, **Case fans**
+plots the average measured RPM across the visible SYS rows at each instant.
+The scale adjusts to those speeds. A measured stop counts as zero. If any
+visible fan lacks a reading, the average is unavailable. A different set of
+fans or a switch of GPU load source starts a fresh graph for that metric.
+Switching views or resetting session peaks preserves this in-memory history.
+Restarting clears it.
+
+Hover over a small graph to replace the peak with a past value and its age.
+The live reading stays visible. Click a heading or line to see the numbered
+scale, time axis and observed range. Click again to close it or select another
+heading to switch graphs. An expanded graph scrolls into view when space is
+limited. On narrow displays the graph can move below the readings.
 
 **Compact** shows CPU and GPU temperatures where available, used RAM in GiB
 and the current percentages. On a narrow display its three graphs move below
