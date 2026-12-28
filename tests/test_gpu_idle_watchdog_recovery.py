@@ -62,6 +62,9 @@ class IdleWatchdogConsumerTests(unittest.TestCase):
         app.lock = threading.Lock()
         app.config = {'case_fans_enabled': True, 'gpu_fans_enabled': True}
         app._fan_recovery = {}
+        app._fan_resume_sample_time = 0
+        app._monitor_access = overlay.MonitorAccess()
+        app._monitor_access.observe([], 0, overlay.HARDWARE_ACCESS_CLEAR_SECONDS)
         worker = Mock()
         worker.poll.return_value = status
         worker.process.poll.return_value = 1

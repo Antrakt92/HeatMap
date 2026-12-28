@@ -50,7 +50,7 @@ from storage_identity import volume_disk_number, physical_disk_numbers
 from storage_probe import probe_disk, snapshot_data as storage_snapshot_data
 from volume_probe import probe_volume
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 
 
 # --- Paths ---
@@ -116,6 +116,8 @@ SENSOR_WARMUP_SECONDS = 60
 SENSOR_INIT_RETRY_SECONDS = 30
 HARDWARE_ACCESS_CLEAR_SECONDS = 15
 HARDWARE_ACCESS_POLL_SECONDS = 2
+WATCHDOG_REPEAT_WINDOW_SECONDS = 300
+WATCHDOG_REPEAT_DELAY_SECONDS = 30
 STATUS_CONFIG_SAVE_ERROR = "config_save_error"
 STATUS_CONFIG_ADJUSTED = "config_adjusted"
 STATUS_CONFIG_READ_ONLY = "config_read_only"
@@ -5397,10 +5399,10 @@ class OverlayApp:
         if not hasattr(self, "_fan_recovery"):
             self._fan_recovery = {}
         recovery = self._fan_recovery.setdefault(attribute, {"attempts": 0})
-        now = time.monotonic()
-        # Watchdog and GPU startup recovery get one retry per enable. B850
-        # feedback can recover well after logon, so retry it at a slower cadence.
         with self.lock:
+            now = time.monotonic()
+            stop = getattr(self, "_stop_event", None)
+            access = getattr(self, "_monitor_access", None)
             pause_stops = getattr(self, "_fan_pause_stops", {})
             paused_process = pause_stops.get(attribute)
             deferred = (attribute in getattr(self, "_fan_deferred_starts", ())
@@ -5416,16 +5418,29 @@ class OverlayApp:
                            and (status.get("state") == "stopped" or typed_pause))
             worker_first = released and typed_pause and not pause_retry
             sample_time = getattr(self, "_fan_resume_sample_time", None)
-            pause_ready = ((deferred or pause_retry or worker_first) and sample_time is not None
-                           and 0 <= now - sample_time <= SENSOR_STALE_SECONDS)
+            fresh_sample = sample_time is not None and 0 <= now - sample_time <= SENSOR_STALE_SECONDS
+            pause_ready = (deferred or pause_retry or worker_first) and fresh_sample
+            # One restart per verified exit. A later owner can independently
+            # time out, even if its predecessor already needed a restart.
+            watchdog_retry = (
+                released and status.get("stop_cause") == "heartbeat_expired"
+                and status.get("state") == "error"
+                # Only the B550 worker omits the journal field after verified restoration.
+                and (status.get("recovery_pending") is False
+                     or ("recovery_pending" not in status and attribute == "fan_worker" and worker.b850 is False))
+                and worker.process is not recovery.get("resumed_process")
+            )
             feedback_retry = (
                 attribute == "fan_worker"
                 and worker.b850 is True
+                and status.get("stop_cause") is None
                 and status.get("feedback_retry") is True
                 and status.get("recovery_pending") is False
             )
             startup_blocked = (
                 attribute == 'gpu_fan_worker'
+                and status.get('stop_cause') is None
+                and not recovery.get("retried_startup")
                 and status.get('startup_access_blocked') is True
                 and status.get('control_attempted') is False
                 and status.get('recovery_pending') is False
@@ -5433,17 +5448,16 @@ class OverlayApp:
             )
             eligible = (
                 self.running and self.config.get(setting, False)
+                and (stop is None or not stop.is_set())
                 and not getattr(self, "_hardware_pause_reason", None)
                 and not self._fan_control_paused(attribute)
-                and (pause_ready or (status.get("state") == "error"
-                     and (feedback_retry or status.get("stop_cause") == "heartbeat_expired" or startup_blocked)))
+                and (pause_ready or (watchdog_retry and fresh_sample and access is not None)
+                     or (status.get("state") == "error" and (feedback_retry or startup_blocked)))
                 and (released or deferred)
-                and (pause_ready or feedback_retry or recovery["attempts"] == 0)
             )
-            access = getattr(self, "_monitor_access", None)
             scope = ("gpu_control" if attribute == "gpu_fan_worker" else
                      "independent_case_control" if worker.b850 is True else "control")
-            if eligible and (startup_blocked or worker_first or pause_ready):
+            if eligible and (startup_blocked or watchdog_retry or pause_ready):
                 if access is not None:
                     # The sensor owner already inspected all scopes in one scan.
                     eligible = access.recent(now) and not access.blocked(scope)
@@ -5461,13 +5475,19 @@ class OverlayApp:
                 recovery["checked_process"] = worker.process
                 recovery["last_poll"] = now
                 delay = HARDWARE_ACCESS_CLEAR_SECONDS if worker_first else 30 if feedback_retry else 2
+                last_restart = recovery.get("last_watchdog_restart")
+                if (watchdog_retry and last_restart is not None
+                        and recovery["responsive_since"] - last_restart < WATCHDOG_REPEAT_WINDOW_SECONDS):
+                    delay = WATCHDOG_REPEAT_DELAY_SECONDS
                 remaining = delay - (now - recovery["responsive_since"])
                 if remaining <= 0:
-                    counter = ("pause_attempts" if pause_ready else
-                               "feedback_attempts" if feedback_retry else "attempts")
-                    recovery[counter] = recovery.get(counter, 0) + 1
+                    recovery["attempts"] += 1
                     recovery["previous_stop"] = dict(status)
-                    if typed_pause:
+                    if watchdog_retry:
+                        recovery["last_watchdog_restart"] = now
+                    if startup_blocked:
+                        recovery["retried_startup"] = True
+                    if typed_pause or watchdog_retry:
                         recovery["resumed_process"] = worker.process
                     if deferred:
                         self._fan_deferred_starts.discard(attribute)
@@ -5490,20 +5510,19 @@ class OverlayApp:
                 recovery.pop("last_poll", None)
                 recovery.pop("responsive_since", None)
                 recovery.pop("checked_process", None)
-            if (self.config.get(setting) and (deferred or pause_retry or worker_first)
+            if (self.config.get(setting) and (deferred or pause_retry or worker_first or watchdog_retry)
                     and status.get("state") != "checking"):
-                message = _fan_pause_message(access, scope, now, sample_time, remaining if worker_first else None)
+                if watchdog_retry and remaining is not None:
+                    message = f"Window responding again. Automatic retry in {math.ceil(remaining)}s"
+                else:
+                    message = _fan_pause_message(access, scope, now, sample_time, remaining if worker_first else None)
                 status = dict(status, state="off" if deferred else "stopped", pause_message=message)
         if "previous_stop" in recovery:
-            status = dict(status, recovery_attempts=(recovery["attempts"] + recovery.get("feedback_attempts", 0)
-                                                     + recovery.get("pause_attempts", 0)),
-                          previous_stop=recovery["previous_stop"])
+            status = dict(status, recovery_attempts=recovery["attempts"], previous_stop=recovery["previous_stop"])
         if self.config.get(setting, False) and status.get("state") == "stopped":
-            # An intentional hardware-access pause is not a worker crash. Keep
-            # errors visible unless rollback is positively confirmed (or no
-            # command was sent), including pending GPU recovery/conflicts.
+            # Show a pause only with proof of handback or untouched control.
             safe_pause = (
-                (pause_retry or worker_first or getattr(self, "_hardware_pause_reason", None)
+                (pause_retry or worker_first or watchdog_retry or getattr(self, "_hardware_pause_reason", None)
                  or self._fan_control_paused(attribute))
                 and fan_control_released(status)
             )
@@ -5562,11 +5581,18 @@ class OverlayApp:
                 ('gpu_fan_worker', 'gpu_fans_enabled', '_gpu_fan_status'),
                 ('fan_worker', 'case_fans_enabled', '_case_fan_status')):
             if hasattr(self, attribute):
+                started = time.monotonic()
                 try:
                     setattr(self, status_key, self._poll_fan_controller(attribute, setting))
                 except Exception as exc:
                     if failure is None:
                         failure = exc
+                # Each report can wait on file I/O. Renew both owners between
+                # completed polls without masking a single blocked call.
+                self._service_fan_heartbeats()
+                elapsed = time.monotonic() - started
+                if elapsed > 3:
+                    log.warning("UI poll for %s took %.1f seconds", attribute, elapsed)
         if failure is not None:
             raise failure
 

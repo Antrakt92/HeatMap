@@ -11,6 +11,25 @@ from test_ui_layout import TkTestCase, layout_app
 
 
 class LayoutHeartbeatProgressTests(TkTestCase):
+    def test_two_slow_status_reads_do_not_combine_into_one_timeout(self):
+        with layout_app() as app:
+            now = [0.0]
+            with mock.patch.object(fan_common.time, 'monotonic', side_effect=lambda: now[0]):
+                owners = [fan_common.OwnerHeartbeat(threading.Event()) for _ in range(2)]
+                expired = []
+
+                def slow_report():
+                    now[0] += 9
+                    expired.extend(owner.expired() for owner in owners)
+                    return {'state': 'off'}
+
+                app.gpu_fan_worker, app.fan_worker = mock.Mock(), mock.Mock()
+                for worker, owner in zip((app.gpu_fan_worker, app.fan_worker), owners):
+                    worker.heartbeat.side_effect = lambda owner=owner: setattr(owner, 'last_seen', now[0])
+                    worker.poll.side_effect = slow_report
+                app._update_ui_once()
+                self.assertEqual(expired, [False] * 4)
+
     def test_slow_sensor_rendering_renews_both_owners(self):
         for sensor_error in (False, True):
             with self.subTest(sensor_error=sensor_error), layout_app() as app:

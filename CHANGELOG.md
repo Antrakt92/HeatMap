@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.1 — 2026-12-28
+
+- On x64, automatic case and GPU fan control can recover after repeated
+  window freezes. Previously a second timeout could leave both modes off
+  until you switched them off and on again.
+- The warning panel shows the retry countdown. HeatMap checks for fresh
+  sensor readings, available access and confirmed handback. It waits
+  longer after closely spaced interruptions. Switching a mode off still
+  cancels its retry.
+- The window now signals both controllers between status checks so two
+  slow reads are less likely to trigger a timeout. The 15-second watchdog
+  still applies when the window stops responding.
+
 ## 1.10.0 — 2026-12-25
 
 - See the current reading and 60-second peak beside each full-view graph.

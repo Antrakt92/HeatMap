@@ -74,6 +74,47 @@ class MonitorRecoveryTests(unittest.TestCase):
             app.sensor_loop()
         return records, reopen
 
+    def test_repeated_window_timeouts_recover_both_owners_and_idle_gpu(self):
+        app = self.app(iterations=76)
+
+        def timeout(clock):
+            if clock.now not in (100, 160, 210):
+                return
+            for name, _ in CONTROLLERS:
+                worker = getattr(app, name)
+                worker.stop()
+                attempted = name == 'fan_worker' or clock.now == 100
+                worker.poll.return_value.update(
+                    state='error', stop_cause='heartbeat_expired', time=clock.now,
+                    reason='Owner heartbeat expired', control_attempted=attempted,
+                    restore_confirmed=attempted)
+
+        records, _ = self.replay(app, lambda t: [], tick=timeout)
+        for name, _ in CONTROLLERS:
+            with self.subTest(controller=name):
+                restarts = [(t, s) for t, key, s in records if key == name and s['state'] == 'checking']
+                self.assertEqual([t for t, _ in restarts], [102, 190, 240])
+                self.assertEqual([s['recovery_attempts'] for _, s in restarts], [1, 2, 3])
+                self.assertEqual([s['previous_stop']['time'] for _, s in restarts], [100, 160, 210])
+                self.assertIs(restarts[1][1]['previous_stop']['control_attempted'], name == 'fan_worker')
+                self.assertEqual(getattr(app, name).start.call_args_list, [mock.call()] * 3)
+
+    def test_repeat_timeout_wait_resets_after_a_gap_and_a_missing_native_sample(self):
+        app = self.app(iterations=68)
+
+        def tick(clock):
+            if clock.now in (100, 140):
+                app.fan_worker.stop()
+                app.fan_worker.poll.return_value.update(state='error', stop_cause='heartbeat_expired')
+            if clock.now == 162:
+                clock.now += 20
+
+        records, _ = self.replay(app, lambda t: [], tick=tick,
+                                 sample=lambda t: {} if t == 204 else {'cpu_temp': 56})
+        retries = [t for t, key, s in records if key == 'fan_worker' and s['state'] == 'checking']
+        self.assertEqual(retries, [102, 236])
+        app.gpu_fan_worker.start.assert_not_called()
+
     def test_both_detection_orders_resume_once_without_accepting_external_settings(self):
         for stopped in (False, True):
             with self.subTest(worker_first=stopped):
