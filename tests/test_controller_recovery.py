@@ -15,8 +15,12 @@ class ControllerRecoveryTests(unittest.TestCase):
         app._fan_recovery = {}
         status = dict(state='error', reason='Owner heartbeat expired',
                       stop_cause='heartbeat_expired', restore_confirmed=True,
-                      restore_errors=[], control_attempted=True)
+                      restore_errors=[], control_attempted=True, recovery_pending=False)
         status.update(changes)
+        if status.get('stop_cause') == 'heartbeat_expired':
+            app._fan_resume_sample_time = 0
+            app._monitor_access = overlay.MonitorAccess()
+            app._monitor_access.observe([], 0, overlay.HARDWARE_ACCESS_CLEAR_SECONDS)
         worker = mock.Mock()
         worker.poll.return_value = status
         worker.process.poll.return_value = 1
@@ -27,7 +31,7 @@ class ControllerRecoveryTests(unittest.TestCase):
         with mock.patch.object(overlay.time, 'monotonic', return_value=now):
             return app._poll_fan_controller(attribute, setting)
 
-    def test_restored_timeout_gets_one_retry_after_ui_recovers(self):
+    def test_one_retry_per_exited_owner_even_if_its_report_is_read_again(self):
         for attribute, setting in (('fan_worker', 'case_fans_enabled'),
                                    ('gpu_fan_worker', 'gpu_fans_enabled')):
             with self.subTest(attribute=attribute):
@@ -38,9 +42,81 @@ class ControllerRecoveryTests(unittest.TestCase):
                 result = self.poll(app, 2, attribute, setting)
                 self.assertEqual(result['state'], 'checking')
                 worker.start.assert_called_once_with()  # Never accept external GPU settings.
-                self.poll(app, 4, attribute, setting)
-                self.poll(app, 20, attribute, setting)
+                for now in range(4, 42, 2):
+                    app._fan_resume_sample_time = now
+                    app._monitor_access.observe([], now, overlay.HARDWARE_ACCESS_CLEAR_SECONDS)
+                    self.poll(app, now, attribute, setting)
                 worker.start.assert_called_once()
+
+    def test_watchdog_waits_for_current_access_and_native_readings(self):
+        for blocker in ('missing access', 'old access', 'competitor', 'missing sample',
+                        'future sample', 'expired sample', 'shutdown'):
+            with self.subTest(blocker=blocker):
+                app, worker, _ = self.app()
+                app._fan_resume_sample_time = 100
+                app._monitor_access.observe([], 100, 15)
+                self.poll(app, 100)
+                if blocker == 'missing access':
+                    app._monitor_access = None
+                elif blocker == 'old access':
+                    app._monitor_access.observe([], 96, 15)
+                elif blocker == 'competitor':
+                    app._monitor_access.observe(['fancontrol.exe'], 101, 15)
+                    app._monitor_access.observe([], 102, 15)
+                elif blocker == 'shutdown':
+                    app._stop_event = threading.Event()
+                    app._stop_event.set()
+                else:
+                    app._fan_resume_sample_time = {'missing sample': None, 'future sample': 110,
+                                                   'expired sample': 91}[blocker]
+                self.poll(app, 102)
+                worker.start.assert_not_called()
+
+    def test_second_timeout_checks_new_handback_even_after_a_clean_restart(self):
+        for change in ({'restore_confirmed': False}, {'restore_errors': ['failed']},
+                       {'settings_conflict': {}}, {'recovery_pending': True},
+                       {'recovery_pending': None}, {'status_publication_error': 'disk full'},
+                       {'stop_cause': None}):
+            with self.subTest(change=change):
+                app, worker, status = self.app()
+                self.poll(app, 0)
+                self.poll(app, 2)
+                worker.process = mock.Mock()
+                worker.process.poll.return_value = 1
+                worker.poll.return_value = dict(status, **change)
+                for now in range(40, 78, 2):
+                    app._fan_resume_sample_time = now
+                    app._monitor_access.observe([], now, 15)
+                    report = self.poll(app, now)
+                self.assertEqual(report['state'], 'error')
+                self.assertNotIn('pause_message', report)
+                worker.start.assert_called_once_with()
+
+    def test_isolated_timeout_after_five_minutes_uses_short_delay_again(self):
+        app, worker, _ = self.app()
+        self.poll(app, 0)
+        self.poll(app, 2)
+        worker.process = mock.Mock()
+        worker.process.poll.return_value = 1
+        app._fan_resume_sample_time = 302
+        app._monitor_access.observe([], 302, 15)
+        self.poll(app, 302)
+        worker.start.assert_called_once_with()
+        self.poll(app, 304)
+        self.assertEqual(worker.start.call_count, 2)
+
+    def test_only_restored_b550_report_can_omit_journal_field(self):
+        for attribute, setting, b850, expected in (
+                ('fan_worker', 'case_fans_enabled', False, 1),
+                ('fan_worker', 'case_fans_enabled', True, 0),
+                ('gpu_fan_worker', 'gpu_fans_enabled', False, 0)):
+            with self.subTest(controller=attribute, b850=b850):
+                app, worker, status = self.app()
+                worker.b850 = b850
+                del status['recovery_pending']
+                self.poll(app, 0, attribute, setting)
+                self.poll(app, 2, attribute, setting)
+                self.assertEqual(worker.start.call_count, expected)
 
     def test_worker_first_driver_pause_recovers_after_stable_scope_access(self):
         for attribute, setting, scope, release in (
@@ -153,6 +229,8 @@ class ControllerRecoveryTests(unittest.TestCase):
     def test_another_long_ui_pause_requires_new_responsive_interval(self):
         app, worker, _ = self.app()
         self.poll(app, 0)
+        app._fan_resume_sample_time = 30
+        app._monitor_access.observe([], 30, 15)
         self.poll(app, 30)
         worker.start.assert_not_called()
         self.poll(app, 32)

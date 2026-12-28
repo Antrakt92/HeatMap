@@ -603,20 +603,26 @@ restart Windows after such a failure. Forcibly killing the controller process
 itself is recovered on next start for journaled profiles only. Do not run another fan controller (FanControl, SIV, GCC,
 EasyTune) at the same time.
 
-After a heartbeat timeout, HeatMap allows one automatic restart attempt per
-controller: the old process must have exited, restoration of control must be
-confirmed without errors, and the window must have resumed polling for at least
-two seconds. The timeout remains 15 seconds; a frozen window does not retain
-fan control. A settings conflict, unconfirmed restoration, an unknown stop reason,
-or another timeout requires reviewing diagnostics and manually toggling OFF → ON.
-The automatic attempt does not accept external GPU settings. Copy diagnostics
-retains the original reason and previous stop report even after successful recovery.
+If the window stops responding for more than 15 seconds, the fan controllers
+give control back to the motherboard or GPU driver. Each enabled controller
+can restart once per verified exit, including after a later window timeout.
+The previous process must have exited and confirmed restoration or reported
+that it sent no commands. Pending recovery, a settings conflict, incomplete
+evidence or a failed status write prevents automatic takeover.
 
-The UI also renews both worker heartbeats between synchronous layout passes.
+The countdown requires fresh native temperatures, a recent access check
+and responsive window updates. HeatMap normally waits two seconds. If the
+wait starts within five minutes of that controller's last automatic restart
+after a timeout, it waits 30 seconds to avoid rapid cycling. A gap over five
+seconds between polls or loss of eligibility resets the wait. Turning a mode
+off cancels its restart. Automatic retries never accept external GPU settings.
+Copy diagnostics retains the most recent stop report and the retry count.
+
+The UI renews both worker heartbeats between controller polls and layout passes.
 A long refresh that continues making progress therefore does not starve the
 controllers. Heartbeats still come from the UI thread: a single blocked call,
 frozen event loop or lost owner receives no background keepalive and retains
-the same 15-second watchdog. Slow completed layout flushes are recorded in the log.
+the same 15-second watchdog. Slow controller polls and layout flushes are logged.
 Regular refreshes now perform geometry work in short scheduled stages rather
 than forcing the whole idle/redraw queue to finish. Edge-hover and controller
 polling can run between stages. The final resized window is clamped to its

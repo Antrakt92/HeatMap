@@ -26,6 +26,12 @@ and [driver recovery report](docs/driver-recovery-audit-2026-10-22.md).
   interruptions. Distinguish a verified release from pending or unknown
   restoration. A conflicting controller must still block takeover. Use mocks
   to reproduce unavailable drivers and loss of ownership.
+- A second window timeout previously exhausted the restart allowance for
+  the session. Simulated repeated timeouts now recover both controllers,
+  including a GPU that stayed on its driver curve. Observe the countdown
+  and return to normal during natural interruptions. The cause of the long
+  UI updates remains unknown. Compare slow controller polls with total
+  refresh times if it recurs.
 - During ordinary x64 use with HWiNFO or CPU-Z, check that sensor updates
   continue, enabled controls show one pause notice and the countdown starts
   on exit. After access clears, confirm that only previously enabled modes

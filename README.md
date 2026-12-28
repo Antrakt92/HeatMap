@@ -109,6 +109,11 @@ RX 7900 XT Gaming OC. Saved settings can restart them at the next launch.
 On a supported B550 profile without matching calibration, startup can include
 a full-speed fan check.
 
+After a temporary window freeze, enabled fan controls can resume automatically
+once HeatMap verifies handback, fresh readings and access. The warning panel
+shows the countdown. A second interruption within five minutes of a restart
+requires 30 seconds of responsive updates. Turning a mode off cancels its retry.
+
 If HWiNFO or CPU-Z opens, HeatMap keeps showing readings and pauses affected
 fan controls. Once the tool exits, allow 15 seconds for access checks, then
 a few seconds for fresh readings and controller startup. A mode you turn

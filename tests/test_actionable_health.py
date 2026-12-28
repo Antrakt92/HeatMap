@@ -9,6 +9,41 @@ from test_ui_layout import TkTestCase, layout_app
 
 
 class ActionableHealthTests(TkTestCase):
+    def test_watchdog_countdown_replaces_manual_retry_and_respects_user_switch(self):
+        with mock.patch.object(hardware_access_guard, 'hardware_conflicts', return_value=[]), layout_app() as app:
+            app.config.update(case_fans_enabled=True, gpu_fans_enabled=True, case_fans_b850_enabled=True)
+            app._monitor_access = hardware_access_guard.MonitorAccess()
+            app.fan_worker = controller(case=True)
+            app.gpu_fan_worker = controller(case=False)
+            app.sensor_data = dict(overlay._empty_sensor_data(), **sample())
+
+            def poll(now):
+                with mock.patch.object(overlay.time, 'monotonic', return_value=now):
+                    app._check_monitor_access()
+                    app._fan_resume_sample_time = app._sensor_sample_time = now
+                    app._update_ui_once()
+                return app.health_label.cget('text')
+
+            for now in (100, 160):
+                for worker in (app.fan_worker, app.gpu_fan_worker):
+                    worker.stop()
+                    worker.poll.return_value.update(state='error', stop_cause='heartbeat_expired',
+                                                    reason='Owner heartbeat expired')
+                message = poll(now)
+                self.assertIn('Case and GPU fans paused', message)
+                self.assertIn('2s' if now == 100 else '30s', message)
+                self.assertNotIn('OFF', message)
+                self.assertEqual(app._gpu_fan_status['reason'], 'Owner heartbeat expired')
+                poll(now + 2)
+
+            with mock.patch.object(app, '_save_config'):
+                app.toggle_gpu_fans()
+            for now in range(164, 192, 2):
+                message = poll(now)
+            self.assertNotIn('paused', message)
+            app.gpu_fan_worker.start.assert_called_once_with()
+            self.assertEqual(app.fan_worker.start.call_count, 2)
+
     def test_both_fan_menus_and_one_notice_follow_verified_monitor_recovery(self):
         names = ['hwinfo64.exe']
         with mock.patch.object(hardware_access_guard, 'hardware_conflicts', return_value=names), layout_app() as app:
